@@ -1,18 +1,17 @@
+using System;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 public class MenuScript : MonoBehaviour
 {
-
-    // tu dodaj metody ob³sugi przycisków w menu czylis tart game i quit game
-    // Start is called once before the first execution of Update after the MonoBehaviour is created
-    void Start()
+    public static void StartGame()
     {
-        
+        Debug.Log("Start");
+        GameManager.StartGame();
     }
-
-    // Update is called once per frame
-    void Update()
+    public static void QuitGame()
     {
-        
+        Debug.Log("oki");
+        Application.Quit();
     }
 }
