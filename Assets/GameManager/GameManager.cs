@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
+
 [CreateAssetMenu(fileName = "GameManager", menuName = "Managers/GameManager")]
 public class GameManager : ScriptableObject
 {
@@ -29,25 +30,26 @@ public class GameManager : ScriptableObject
     public GameState State;
 
     [Header("Game things")]
-    public int Day; // który dzieñ w grze
+    public static int Day; // który dzieñ w grze
     public WeatherState Weather; // obecna pogoda w grze
 
     [Header("Rzeczy do UI")]
-    public int Money;
-    public int WskaznikCzystosci;
+    public static int Money;
+    public static int WskaznikCzystosci;
 
     [Header("Scenes")] // sceny, by ³atwiej by³o po³¹czyæ - roboczo na razie, ale trudno
     //public List<SceneAsset> SceneAssets;
-    public SceneAsset MenuScene;
-    public SceneAsset ShipScene;
-    public SceneAsset CasinoScene;
-
+    public const string MenuScene = "MenuScene";
+    public const string ShipScene = "ShipScene";
+    public const string CasinoScene = "CasinoScene";
 
     //[Header("Scenes")]
     //public List<Scene> scenes = new List<Scene>();
 
-    public void StartGame()
+    public static void StartGame()
     {
+        Debug.Log("Start gra gm");
+        SceneManager.LoadScene(ShipScene);
         //MenuScene = GameObject.Find("Hand"); -- nie dzia³a kij wie czemu
 
     }
@@ -55,24 +57,24 @@ public class GameManager : ScriptableObject
     public void OpenStartScene()
     {
         State = GameState.Menu;
-        SceneManager.LoadScene(MenuScene.name);
+        SceneManager.LoadScene(MenuScene);
     }
 
     public void OpenShipScene()
     {
         State = GameState.Ship;
-        SceneManager.LoadScene(ShipScene.name);
+        SceneManager.LoadScene(ShipScene);
     }
 
     public void OpenCasinoScene()
     {
         State = GameState.Casino;
-        SceneManager.LoadScene(CasinoScene.name);
+        SceneManager.LoadScene(CasinoScene);
     }
 
     #endregion
 
-    public void GoToNextDay()
+    public static void GoToNextDay()
     {
         Day = Day + 1;
     }
