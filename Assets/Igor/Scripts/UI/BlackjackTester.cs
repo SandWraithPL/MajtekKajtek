@@ -3,6 +3,8 @@ using UnityEngine.InputSystem;
 
 public class BlackjackTester : MonoBehaviour
 {
+    public GameSelector selector;
+
     [SerializeField] private float actionDelay = 0.5f;
 
     private readonly BlackjackGame game = new BlackjackGame();
@@ -15,6 +17,7 @@ public class BlackjackTester : MonoBehaviour
     private bool settled;
     private string walletLine = "";
     private Vector2 scroll;
+    private bool wasHidden = true;
 
     private GUIStyle labelStyle;
     private GUIStyle headerStyle;
@@ -29,10 +32,23 @@ public class BlackjackTester : MonoBehaviour
         game.players.Add(human);
         game.players.Add(careful);
         game.players.Add(risky);
+        scroll = Vector2.zero;
     }
 
     void Update()
     {
+        if (selector != null && selector.showSelection)
+        {
+            wasHidden = true;
+            return;
+        }
+
+        if (wasHidden)
+        {
+            wasHidden = false;
+            scroll = Vector2.zero;
+        }
+
         game.Tick(Time.deltaTime);
 
         if (game.phase == GamePhase.Finished && !settled)
@@ -46,16 +62,33 @@ public class BlackjackTester : MonoBehaviour
 
     void OnGUI()
     {
+        if (selector != null && selector.showSelection) return;
+
         EnsureStyles();
 
-        // Jeden ScrollView na cały ekran – wszystko idzie od góry do dołu.
-        scroll = GUILayout.BeginScrollView(scroll);
+        // Górny margines większy, żeby przycisk "Wróć" nie był ucięty
+        float marginX = 12f;
+        float marginTop = 28f;
+        float marginBottom = 12f;
+        float panelWidth = Mathf.Max(1f, Screen.width - marginX * 2f);
+        float panelHeight = Mathf.Max(1f, Screen.height - marginTop - marginBottom);
 
-        // --- 1. Pasek statusu ---
+        GUILayout.BeginArea(new Rect(marginX, marginTop, panelWidth, panelHeight));
+
+        scroll = GUILayout.BeginScrollView(scroll, false, true,
+            GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(false));
+
+        // Przycisk "Wróć" tylko poza rundą (Idle lub Finished)
+        if (selector != null && game.CanStartRound)
+        {
+            if (GUILayout.Button("Wróć do wyboru gry", buttonStyle, GUILayout.Height(34f)))
+                selector.ReturnToSelection();
+            GUILayout.Space(6f);
+        }
+
         GUILayout.Label($"Portfel: {wallet.Money}$    Zakład: {pendingBet}$", headerStyle);
         GUILayout.Label("Status: " + game.PhaseText(), labelStyle);
 
-        // --- 2. Sterowanie zakładem i start ---
         if (game.CanStartRound)
         {
             GUILayout.BeginHorizontal();
@@ -63,50 +96,43 @@ public class BlackjackTester : MonoBehaviour
                 pendingBet = Mathf.Max(10, pendingBet - 10);
             if (GUILayout.Button("+10", buttonStyle, GUILayout.Width(60f), GUILayout.Height(32f)))
                 pendingBet += 10;
+            GUILayout.EndHorizontal();
 
             GUI.enabled = wallet.Money >= pendingBet && pendingBet > 0;
             string caption = game.phase == GamePhase.Finished ? "Nowa runda  [Spacja]" : "Rozdaj  [Spacja]";
-            if (GUILayout.Button(caption, buttonStyle, GUILayout.Height(32f)))
+            if (GUILayout.Button(caption, buttonStyle, GUILayout.Height(36f)))
                 TryStartRound();
             GUI.enabled = true;
-            GUILayout.EndHorizontal();
         }
 
         GUILayout.Space(10f);
 
-        // --- 3. Krupier ---
         GUILayout.Label("KRUPIER", headerStyle);
         GUILayout.Label(game.GetDealerDisplay(), labelStyle);
 
         GUILayout.Space(10f);
 
-        // --- 4. Gracze (każdy blok osobno, od góry do dołu) ---
         foreach (var player in game.players)
             DrawPlayerBlock(player);
 
         GUILayout.Space(10f);
 
-        // --- 5. Ubezpieczenie ---
         if (game.WaitingForInsurance(human))
         {
             int cost = human.hands.Count > 0 ? human.hands[0].bet / 2 : 0;
             GUILayout.Label($"Krupier ma asa. Ubezpieczenie: {cost}$", headerStyle);
-            GUILayout.BeginHorizontal();
-            GUI.enabled = wallet.Money >= cost;
-            if (GUILayout.Button("Biorę [A]", buttonStyle, GUILayout.Height(32f)))
+            if (GUILayout.Button("Biorę ubezpieczenie [A]", buttonStyle, GUILayout.Height(32f)))
                 TryInsurance(true, cost);
-            GUI.enabled = true;
             if (GUILayout.Button("Nie [S]", buttonStyle, GUILayout.Height(32f)))
                 game.TakeInsurance(human, false);
-            GUILayout.EndHorizontal();
             GUILayout.Space(10f);
         }
 
-        // --- 6. Wyniki na końcu ---
         if (game.phase == GamePhase.Finished)
             DrawResults();
 
         GUILayout.EndScrollView();
+        GUILayout.EndArea();
     }
 
     private void DrawPlayerBlock(BlackjackPlayer player)
@@ -126,26 +152,21 @@ public class BlackjackTester : MonoBehaviour
             GUILayout.Label(prefix + HandLine(hand), labelStyle);
         }
 
-        // Przyciski akcji – tylko gdy to Twoja tura i jest otwarta ręka
         var activeHand = game.ActiveHand;
         if (isActive && player is HumanPlayer && activeHand != null)
         {
-            GUILayout.BeginHorizontal();
             if (GUILayout.Button("Dobierz [A]", buttonStyle, GUILayout.Height(32f)))
                 game.Hit(human, activeHand);
             if (GUILayout.Button("Pasuj [S]", buttonStyle, GUILayout.Height(32f)))
                 game.Stand(human, activeHand);
-            if (activeHand.cards.Count == 2 && !activeHand.doubled && wallet.Money >= activeHand.bet)
-            {
-                if (GUILayout.Button("Podwój [D]", buttonStyle, GUILayout.Height(32f)))
-                    TryDouble(activeHand);
-            }
-            if (game.CanSplit(human, activeHand) && wallet.Money >= activeHand.bet)
-            {
-                if (GUILayout.Button("Split [F]", buttonStyle, GUILayout.Height(32f)))
-                    TrySplit(activeHand);
-            }
-            GUILayout.EndHorizontal();
+
+            bool canDouble = activeHand.cards.Count == 2 && !activeHand.doubled && wallet.Money >= activeHand.bet;
+            bool canSplit = game.CanSplit(human, activeHand) && wallet.Money >= activeHand.bet;
+
+            if (canDouble && GUILayout.Button("Podwój [D]", buttonStyle, GUILayout.Height(32f)))
+                TryDouble(activeHand);
+            if (canSplit && GUILayout.Button("Split [F]", buttonStyle, GUILayout.Height(32f)))
+                TrySplit(activeHand);
         }
 
         GUILayout.Space(8f);
@@ -284,7 +305,7 @@ public class BlackjackTester : MonoBehaviour
     {
         if (labelStyle != null) return;
 
-        labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 15, wordWrap = false };
+        labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 15, wordWrap = true };
         labelStyle.normal.textColor = Color.white;
 
         headerStyle = new GUIStyle(labelStyle) { fontSize = 18, fontStyle = FontStyle.Bold };
@@ -298,6 +319,6 @@ public class BlackjackTester : MonoBehaviour
         pushStyle = new GUIStyle(labelStyle);
         pushStyle.normal.textColor = new Color(1f, 0.9f, 0.45f);
 
-        buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 14 };
+        buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 14, wordWrap = true };
     }
 }
