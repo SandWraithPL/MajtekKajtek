@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 
+// Pojedyncza ręka gracza w Blackjacku (gracz może mieć więcej niż jedną po rozdzieleniu par - Split)
 public class BlackjackHand
 {
     public List<Card> cards = new List<Card>();
@@ -10,32 +11,23 @@ public class BlackjackHand
     public bool fromSplit;
     public bool splitAces;
 
-    public bool IsBlackjack()
-    {
-        return cards.Count == 2 && !fromSplit && Calculate() == 21;
-    }
+    // Prawdziwy Blackjack to 21 z pierwszych 2 kart (po Splicie liczy się już jako zwykłe 21)
+    public bool IsBlackjack() => cards.Count == 2 && !fromSplit && Calculate() == 21;
 
     public bool IsOpen => !stand && !bust;
+    public int Calculate() => ScoreCards(cards, out _);
 
-    public int Calculate()
-    {
-        return Score(out _);
-    }
-
+    // Miękka ręka = ma asa liczonego jeszcze jako 11 (nie jako 1)
     public bool IsSoft
     {
-        get
-        {
-            Score(out bool soft);
-            return soft;
-        }
+        get { ScoreCards(cards, out bool soft); return soft; }
     }
 
-    private int Score(out bool soft)
+    // Liczy sumę punktów; As daje 11, ale jeśli przekraczamy 21 to zbija się go do 1
+    public static int ScoreCards(List<Card> list, out bool soft)
     {
-        int sum = 0;
-        int aces = 0;
-        foreach (var c in cards)
+        int sum = 0, aces = 0;
+        foreach (var c in list)
         {
             if (c.rank == Rank.Ace) { aces++; sum += 11; }
             else if (c.rank >= Rank.Jack) sum += 10;

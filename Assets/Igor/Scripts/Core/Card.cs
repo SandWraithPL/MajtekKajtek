@@ -1,3 +1,4 @@
+// Podstawowe typy karty: kolor i wartość (od 2 do Asa)
 public enum Suit { Spades, Hearts, Diamonds, Clubs }
 public enum Rank { Two = 2, Three, Four, Five, Six, Seven, Eight, Nine, Ten, Jack, Queen, King, Ace }
 
@@ -8,38 +9,25 @@ public class Card
 
     public Card(Suit s, Rank r) { suit = s; rank = r; }
 
-    public string SuitSymbol()
+    public string SuitSymbol() => suit switch
     {
-        switch (suit)
-        {
-            case Suit.Spades: return "♠";
-            case Suit.Hearts: return "♥";
-            case Suit.Diamonds: return "♦";
-            case Suit.Clubs: return "♣";
-            default: return "?";
-        }
-    }
+        Suit.Spades => "♠",
+        Suit.Hearts => "♥",
+        Suit.Diamonds => "♦",
+        Suit.Clubs => "♣",
+        _ => "?"
+    };
 
-    public string RankSymbol()
+    public string RankSymbol() => rank switch
     {
-        switch (rank)
-        {
-            case Rank.Two: return "2";
-            case Rank.Three: return "3";
-            case Rank.Four: return "4";
-            case Rank.Five: return "5";
-            case Rank.Six: return "6";
-            case Rank.Seven: return "7";
-            case Rank.Eight: return "8";
-            case Rank.Nine: return "9";
-            case Rank.Ten: return "10";
-            case Rank.Jack: return "J";
-            case Rank.Queen: return "Q";
-            case Rank.King: return "K";
-            case Rank.Ace: return "A";
-            default: return "?";
-        }
-    }
+        Rank.Ten => "10",
+        Rank.Jack => "J",
+        Rank.Queen => "Q",
+        Rank.King => "K",
+        Rank.Ace => "A",
+        >= Rank.Two and <= Rank.Nine => ((int)rank).ToString(),
+        _ => "?"
+    };
 
     public override string ToString() => SuitSymbol() + RankSymbol();
 }

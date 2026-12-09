@@ -1,57 +1,62 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 
+// Obsługa stołu Pokera (5-Card Draw): stół, talia, wymiana kart kliknięciem/przeciągnięciem i sloty akcji
 public class PokerTester : MonoBehaviour
 {
     private static int nextDragGroupId;
+    private static readonly string[] PhaseLabels = { "1", "↻", "2", "★" };
 
-    [Tooltip("Optional temporary menu reference. Leave empty when a physical table starts the game.")]
-    public GameSelector selector;
+    [Header("Card Assets")]
     public CardArt cardArt;
+
+    [Header("Integration (3D Table / Standalone Scene)")]
+    [Tooltip("Scena do której wraca przycisk wyjścia, jeśli nie używamy GameSelector ani OnExitRequested.")]
+    public string returnSceneName = "CasinoTest";
+    public Action OnExitRequested;
+
+    [Header("Temporary Test Settings")]
+    public GameSelector selector;
+    public bool showTemporaryLuckToggle = true;
+    public bool showExitButton = true;
 
     private readonly PokerGame game = new PokerGame();
     private readonly HumanPokerPlayer human = new HumanPokerPlayer { name = "Kajtek", chips = 1000 };
-    private readonly CarefulPokerAI ai1 = new CarefulPokerAI { name = "Ostrozny", chips = 1000 };
+    private readonly CarefulPokerAI ai1 = new CarefulPokerAI { name = "Ostrożny", chips = 1000 };
     private readonly RiskyPokerAI ai2 = new RiskyPokerAI { name = "Ryzykant", chips = 1000 };
 
-    private Vector2 scroll;
-    private GUIStyle labelStyle, headerStyle, buttonStyle, smallStyle, winStyle;
-    private bool playersInitialized;
-    private bool wasHidden = true;
-
     private readonly HashSet<int> selectedForDiscard = new HashSet<int>();
-
-    // Pokazuje kazda akcje i zatrzymuje dalsze ruchy na chwile.
-    private string actionFlash = "";
-    private float actionFlashTimer;
-    private const float ActionFlashDuration = CasinoGameTiming.ActionPause;
-
-    // Trwaly wynik
-    private readonly List<string> lastResultLines = new List<string>();
-    private Rect[] humanCardRects = new Rect[0];
+    private float humanActionPauseTimer;
     private int dragGroupId;
+    private bool playersInitialized, wasHidden = true;
+    private GUIStyle headerStyle;
 
-    private PokerPhase lastPhase;
-    private int lastPot;
-    private int lastChipsHuman, lastChipsAi1, lastChipsAi2;
-    private string lastLogEntry = "";
+    public void OpenGame() { StartGame(); enabled = true; }
+    public void CloseGame() => enabled = false;
+
+    private bool CanExit =>
+        showExitButton && (OnExitRequested != null || selector != null
+            || (!string.IsNullOrEmpty(returnSceneName) && Application.CanStreamedLevelBeLoaded(returnSceneName)));
+
+    private void ExitGame()
+    {
+        if (OnExitRequested != null) OnExitRequested.Invoke();
+        else if (selector != null) selector.ReturnToSelection();
+        else if (!string.IsNullOrEmpty(returnSceneName) && Application.CanStreamedLevelBeLoaded(returnSceneName))
+            SceneManager.LoadScene(returnSceneName);
+    }
 
     void Awake()
     {
         dragGroupId = ++nextDragGroupId;
-        InitializePlayers();
-        scroll = Vector2.zero;
+        StartGame();
     }
 
     public void StartGame()
-    {
-        InitializePlayers();
-        CaptureState();
-    }
-
-    private void InitializePlayers()
     {
         if (playersInitialized) return;
         game.players.Add(human);
@@ -62,360 +67,250 @@ public class PokerTester : MonoBehaviour
 
     void Update()
     {
-        if (selector != null && selector.showSelection)
-        {
-            wasHidden = true;
-            return;
-        }
-
-        if (wasHidden)
-        {
-            wasHidden = false;
-            scroll = Vector2.zero;
-            selectedForDiscard.Clear();
-            CaptureState();
-        }
-
-        if (actionFlashTimer > 0f)
-        {
-            actionFlashTimer -= Time.deltaTime;
-            if (actionFlashTimer <= 0f) actionFlash = "";
-            return;
-        }
+        humanActionPauseTimer = Mathf.Max(0f, humanActionPauseTimer - Time.deltaTime);
+        if (selector != null && selector.showSelection) { wasHidden = true; return; }
+        if (wasHidden) { wasHidden = false; selectedForDiscard.Clear(); }
 
         game.Tick(Time.deltaTime);
-        DetectChanges();
         ReadKeys();
-    }
-
-    private void CaptureState()
-    {
-        lastPhase = game.phase;
-        lastPot = game.pot;
-        lastChipsHuman = human.chips;
-        lastChipsAi1 = ai1.chips;
-        lastChipsAi2 = ai2.chips;
-        lastLogEntry = game.log.Count > 0 ? game.log[game.log.Count - 1] : "";
-    }
-
-    private void DetectChanges()
-    {
-        bool newLogEntry = false;
-        if (game.log.Count > 0)
-        {
-            string latestLogEntry = game.log[game.log.Count - 1];
-            if (latestLogEntry != lastLogEntry)
-            {
-                lastLogEntry = latestLogEntry;
-                Flash(latestLogEntry);
-                newLogEntry = true;
-            }
-        }
-        else
-            lastLogEntry = "";
-
-        if (game.phase != lastPhase)
-        {
-            switch (game.phase)
-            {
-                case PokerPhase.Dealing:
-                    if (!newLogEntry) Flash("Rozdawanie kart.");
-                    break;
-                case PokerPhase.FirstBetting:
-                    if (!newLogEntry) Flash("Pierwsza licytacja.");
-                    break;
-                case PokerPhase.Draw:
-                    if (!newLogEntry) Flash("Faza wymiany kart.");
-                    break;
-                case PokerPhase.SecondBetting:
-                    if (!newLogEntry) Flash("Druga licytacja.");
-                    break;
-                case PokerPhase.Showdown:
-                case PokerPhase.Finished:
-                    if (!newLogEntry) Flash("Showdown!");
-                    BuildResultLines();
-                    break;
-            }
-            lastPhase = game.phase;
-        }
-
-        if (game.pot != lastPot)
-        {
-            lastPot = game.pot;
-            if (!newLogEntry && actionFlashTimer <= 0f) Flash("Pula sie zwieksza.");
-        }
-
-        if (human.chips != lastChipsHuman)
-        {
-            if (!newLogEntry)
-                Flash(human.chips > lastChipsHuman ? "Kajtek wygrywa." : "Kajtek stawia zaklad.");
-            lastChipsHuman = human.chips;
-        }
-        if (ai1.chips != lastChipsAi1)
-        {
-            if (!newLogEntry)
-                Flash(ai1.chips > lastChipsAi1 ? "Ostrozny wygrywa." : "Ostrozny stawia zaklad.");
-            lastChipsAi1 = ai1.chips;
-        }
-        if (ai2.chips != lastChipsAi2)
-        {
-            if (!newLogEntry)
-                Flash(ai2.chips > lastChipsAi2 ? "Ryzykant wygrywa." : "Ryzykant stawia zaklad.");
-            lastChipsAi2 = ai2.chips;
-        }
-    }
-
-    private void BuildResultLines()
-    {
-        lastResultLines.Clear();
-
-        var winners = game.lastPayouts
-            .Where(payout => payout.Value > 0)
-            .Select(payout => payout.Key.name)
-            .ToList();
-        if (winners.Count > 0)
-            lastResultLines.Add($"Pulę wygrywa: {string.Join(", ", winners)}");
-        else
-            lastResultLines.Add("Brak wypłaty.");
-
-        if (game.lastRake > 0)
-            lastResultLines.Add($"Kasyno pobralo rake: {game.lastRake}$");
-
-        foreach (var p in game.players)
-        {
-            string status = p.folded ? "pas" : PokerHand.Evaluate(p.hand).Name();
-            int payout = game.lastPayouts.ContainsKey(p) ? game.lastPayouts[p] : 0;
-            string payoutText = payout > 0 ? $", wygrana {payout}$" : "";
-            lastResultLines.Add($"{p.name}: {status}  ({p.chips}${payoutText})");
-        }
-    }
-
-    private void Flash(string text)
-    {
-        actionFlash = text;
-        actionFlashTimer = ActionFlashDuration;
     }
 
     void OnGUI()
     {
         if (selector != null && selector.showSelection) return;
-
-        EnsureStyles();
-
-        float marginX = 12f;
-        float marginTop = 28f;
-        float marginBottom = 12f;
-        float panelWidth = Mathf.Max(1f, Screen.width - marginX * 2f);
-        float panelHeight = Mathf.Max(1f, Screen.height - marginTop - marginBottom);
-
-        GUILayout.BeginArea(new Rect(marginX, marginTop, panelWidth, panelHeight));
-        CasinoLuckBoostGUI.DrawToggle(buttonStyle);
-        scroll = GUILayout.BeginScrollView(scroll, false, true,
-            GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(false));
-
-        if (selector != null && game.CanStartHand)
+        if (headerStyle == null)
         {
-            if (GUILayout.Button("Wroc do wyboru gry", buttonStyle, GUILayout.Height(34f)))
-                selector.ReturnToSelection();
-            GUILayout.Space(6f);
+            headerStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            headerStyle.normal.textColor = CasinoPalette.Parchment;
         }
+
+        float panelW = Mathf.Max(1f, Screen.width - 24f);
+        float panelH = Mathf.Max(1f, Screen.height - 26f);
+        GUILayout.BeginArea(new Rect(12f, 14f, panelW, panelH));
+
+        DrawTopBar();
+        GUILayout.Space(6f);
+        DrawPokerTable(panelW, Mathf.Max(260f, panelH - 96f));
+        GUILayout.Space(8f);
+        DrawBottomActionBar();
+
+        GUILayout.EndArea();
+    }
+
+    private void DrawTopBar()
+    {
+        GUILayout.BeginHorizontal(GUILayout.Height(32f));
+        if (CanExit && CasinoVisualsGUI.DrawActionSlot("pk_exit", "←", null, game.CanStartHand, CasinoPalette.Brass, 44f, 30f))
+            ExitGame();
+
+        GUILayout.FlexibleSpace();
+        string info = game.pot > 0 ? $"Pula: {game.pot}$   Stawka: {game.currentBet}$" : $"Stawka: {game.bigBlind}$";
+        GUILayout.Label(info, headerStyle, GUILayout.Height(30f));
+        GUILayout.FlexibleSpace();
+
+        if (showTemporaryLuckToggle) CasinoLuckBoostGUI.DrawToggleInline();
+        GUILayout.EndHorizontal();
+    }
+
+    private void DrawPokerTable(float panelW, float tableH)
+    {
+        Rect table = GUILayoutUtility.GetRect(panelW, tableH, GUILayout.ExpandWidth(true), GUILayout.Height(tableH));
+        CardDisplayGUI.DrawTableBackground(table);
+
+        // Talia na górnym środku stołu między AI (jak ją klikniesz, rozdaje albo wymienia wybrane karty)
+        float deckW = Mathf.Clamp(table.width * 0.068f, 30f, 46f), deckH = deckW * 1.42f;
+        Rect deckRect = new Rect(table.center.x - deckW * 0.5f, table.y + table.height * 0.24f - deckH * 0.5f, deckW, deckH);
+
+        bool canDeal = game.CanStartHand && game.players.Count(p => p.chips > 0) >= 2;
+        bool canDraw = game.WaitingForDiscard(human) && selectedForDiscard.Count > 0;
+        if (CardDisplayGUI.DrawDeckStack(deckRect, cardArt, 3, humanActionPauseTimer <= 0f && (canDeal || canDraw), canDraw ? CasinoPalette.SeaTeal : (Color?)null))
+        {
+            if (canDeal) StartNewHand();
+            else if (canDraw) ApplyHumanDiscard();
+        }
+
+        DrawPokerSeat(new Rect(table.x + table.width * 0.025f, table.y + table.height * 0.04f, table.width * 0.405f, table.height * 0.41f), ai1, deckRect);
+        DrawPokerSeat(new Rect(table.x + table.width * 0.57f, table.y + table.height * 0.04f, table.width * 0.405f, table.height * 0.41f), ai2, deckRect);
+        DrawTableCenter(new Rect(table.x + table.width * 0.20f, table.y + table.height * 0.465f, table.width * 0.60f, table.height * 0.085f));
+        DrawPokerSeat(new Rect(table.x + table.width * 0.17f, table.y + table.height * 0.56f, table.width * 0.66f, table.height * 0.40f), human, deckRect);
+    }
+
+    private void DrawTableCenter(Rect centerRect)
+    {
+        float stepW = Mathf.Min(200f, centerRect.width * 0.55f), stepH = Mathf.Min(24f, centerRect.height);
+        float potW = Mathf.Min(110f, centerRect.width * 0.35f);
+        bool showPot = game.pot > 0;
+        float startX = centerRect.center.x - (showPot ? stepW + potW + 10f : stepW) * 0.5f;
+        float y = centerRect.center.y - stepH * 0.5f;
+
+        if (game.phase != PokerPhase.Idle)
+        {
+            int step = game.phase is PokerPhase.Dealing or PokerPhase.FirstBetting ? 0
+                : game.phase == PokerPhase.Draw ? 1 : game.phase == PokerPhase.SecondBetting ? 2 : 3;
+            CasinoVisualsGUI.DrawPhaseSteps(new Rect(startX, y, stepW, stepH), PhaseLabels, step,
+                game.phase == PokerPhase.Finished, game.phase == PokerPhase.Draw ? CasinoPalette.SeaTeal : (Color?)null);
+        }
+
+        if (showPot)
+            CasinoVisualsGUI.DrawPill(new Rect(startX + stepW + 10f, y, potW, stepH), $"{game.pot}$",
+                new Color(0.10f, 0.22f, 0.14f, 0.90f), new Color(1f, 0.88f, 0.38f), 13);
+    }
+
+    private void DrawPokerSeat(Rect seatRect, PokerPlayer player, Rect deckRect)
+    {
+        bool isHuman = player is HumanPokerPlayer;
+        bool decisionPhase = (game.phase is PokerPhase.FirstBetting or PokerPhase.Draw or PokerPhase.SecondBetting)
+            && game.players.Count(p => !p.folded) > 1;
+        bool isTurn = decisionPhase && !game.IsTransitionPending && game.ActivePlayer == player;
+        bool isDrawTurn = isTurn && game.phase == PokerPhase.Draw;
+        bool isWin = game.phase == PokerPhase.Finished && game.lastPayouts.TryGetValue(player, out int winAmt) && winAmt > 0;
+        bool isDim = (decisionPhase && !isTurn && !player.folded) || (game.phase == PokerPhase.Finished && !isWin && !player.folded);
+
+        CasinoVisualsGUI.DrawSeatFrame(seatRect, player, isTurn, isHuman, isDim, isWin, player.folded,
+            isDrawTurn ? CasinoPalette.SeaTeal : (Color?)null);
+
+        Color nameColor = player.folded ? new Color(1f, 0.55f, 0.55f)
+            : isDrawTurn ? new Color(0.68f, 0.92f, 0.95f)
+            : isWin ? new Color(1f, 0.92f, 0.45f) : CasinoPalette.Parchment;
+
+        string role = player.isDealer ? " [D]" : player.isSmallBlind ? " [SB]" : player.isBigBlind ? " [BB]" : "";
+        CasinoVisualsGUI.DrawSeatHeader(new Rect(seatRect.x + 8f, seatRect.y + 4f, seatRect.width - 16f, 22f),
+            player.name + role, nameColor, $"{player.chips}$", new Color(0.75f, 0.95f, 0.78f));
+
+        DrawSeatStatusPill(seatRect, player, isWin);
+        if (player.hand.Count == 0) return;
+
+        bool canSelect = isHuman && humanActionPauseTimer <= 0f && game.WaitingForDiscard(human);
+        bool faceDown = !isHuman && game.phase != PokerPhase.Showdown && game.phase != PokerPhase.Finished;
+        float pulse = 0.04f + 0.05f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 5f));
+
+        Color tint = player.folded ? new Color(0.75f, 0.10f, 0.10f, 0.42f)
+            : isWin ? new Color(0.95f, 0.85f, 0.25f, 0.10f)
+            : isTurn ? (isDrawTurn ? new Color(0.36f, 0.72f, 0.78f, pulse) : new Color(0.25f, 0.85f, 0.35f, pulse))
+            : (decisionPhase || game.phase == PokerPhase.Finished) && !isTurn ? new Color(0.08f, 0.08f, 0.08f, 0.45f)
+            : Color.clear;
+
+        float availH = seatRect.height - 54f;
+        float cardW = Mathf.Clamp(Mathf.Min((seatRect.width - 28f) / 5.4f, availH / 1.42f), 22f, 62f);
+        float cardH = cardW * 1.42f;
+        float startX = seatRect.x + (seatRect.width - (player.hand.Count * cardW + (player.hand.Count - 1) * 4f)) * 0.5f;
+        float cardY = seatRect.y + 30f + Mathf.Max(0f, (availH - cardH) * 0.5f);
+
+        for (int i = 0; i < player.hand.Count; i++)
+        {
+            var cardRect = new Rect(startX + i * (cardW + 4f), cardY, cardW, cardH);
+            bool selected = game.phase == PokerPhase.Draw && (isHuman ? selectedForDiscard.Contains(i) : player.cardsToDiscard.Contains(i));
+            bool clicked = CardDisplayGUI.DrawCardAt(player.hand[i], cardArt, faceDown, canSelect, selected, cardRect, out bool dragged, dragGroupId, i, tint, deckRect);
+            if (clicked && !selectedForDiscard.Remove(i) && selectedForDiscard.Count < 4) selectedForDiscard.Add(i);
+            if (dragged && selectedForDiscard.Count < 4) selectedForDiscard.Add(i);
+        }
+    }
+
+    private void DrawSeatStatusPill(Rect seatRect, PokerPlayer player, bool isWin)
+    {
+        float pillW = Mathf.Min(128f, seatRect.width - 16f);
+        Rect pillRect = new Rect(seatRect.center.x - pillW * 0.5f, seatRect.yMax - 24f, pillW, 20f);
+
+        if (game.phase == PokerPhase.Finished)
+        {
+            if (isWin && game.lastPayouts.TryGetValue(player, out int winAmt))
+            {
+                string handName = player.hand.Count == 5 && !player.folded ? $" · {PokerHand.Evaluate(player.hand).Name()}" : "";
+                CasinoVisualsGUI.DrawPill(new Rect(seatRect.x + 12f, pillRect.y, seatRect.width - 24f, 20f),
+                    $"+{winAmt}${handName}", new Color(0.18f, 0.52f, 0.22f, 0.95f), new Color(1f, 0.95f, 0.65f), 11);
+            }
+            else if (player.folded)
+                CasinoVisualsGUI.DrawPill(pillRect, "PAS", new Color(0.55f, 0.14f, 0.14f, 0.85f), Color.white, 11);
+            else if (player.hand.Count == 5)
+                CasinoVisualsGUI.DrawPill(pillRect, PokerHand.Evaluate(player.hand).Name(), new Color(0.12f, 0.18f, 0.15f, 0.85f), new Color(0.85f, 0.90f, 0.86f), 11);
+            return;
+        }
+
+        if (game.phase == PokerPhase.Showdown)
+        {
+            if (player.folded) CasinoVisualsGUI.DrawPill(pillRect, "PAS", new Color(0.55f, 0.14f, 0.14f, 0.85f), Color.white, 11);
+            else if (player.hand.Count == 5) CasinoVisualsGUI.DrawPill(pillRect, PokerHand.Evaluate(player.hand).Name(), new Color(0.14f, 0.28f, 0.20f, 0.92f), Color.white, 11);
+            return;
+        }
+
+        if (player.folded) { CasinoVisualsGUI.DrawPill(pillRect, "PAS", new Color(0.55f, 0.14f, 0.14f, 0.90f), Color.white, 11); return; }
+
+        string text = FormatActionBadge(player);
+        if (!string.IsNullOrEmpty(text))
+        {
+            Color bg = player.allIn ? new Color(0.62f, 0.34f, 0.08f, 0.92f)
+                : (player.lastAction is PokerActionKind.Bet or PokerActionKind.Raise) ? new Color(0.56f, 0.42f, 0.08f, 0.92f)
+                : new Color(0.10f, 0.20f, 0.15f, 0.85f);
+            CasinoVisualsGUI.DrawPill(pillRect, text, bg, Color.white, 11);
+        }
+    }
+
+    private string FormatActionBadge(PokerPlayer p)
+    {
+        if (p.allIn) return p.currentBet > 0 ? $"Va Banque {p.currentBet}$" : "Va Banque";
+        return p.lastAction switch
+        {
+            PokerActionKind.SmallBlind => $"Mała ciemna {p.lastActionAmount}$",
+            PokerActionKind.BigBlind => $"Duża ciemna {p.lastActionAmount}$",
+            PokerActionKind.Check => "Czeka (0$)",
+            PokerActionKind.Call => $"Wyrównał {p.currentBet}$",
+            PokerActionKind.Bet => $"Postawił {p.currentBet}$",
+            PokerActionKind.Raise => $"Podbił {p.currentBet}$",
+            PokerActionKind.Fold => "PAS",
+            PokerActionKind.Draw => $"↻ {p.lastActionAmount}",
+            _ => p is HumanPokerPlayer && p.hand.Count == 5 ? PokerHand.Evaluate(p.hand).Name() : ""
+        };
+    }
+
+    private void DrawBottomActionBar()
+    {
+        bool canAct = humanActionPauseTimer <= 0f;
+        bool bettingTurn = !game.IsTransitionPending && game.ActivePlayer is HumanPokerPlayer
+            && (game.phase == PokerPhase.FirstBetting || game.phase == PokerPhase.SecondBetting);
+        int toCall = Mathf.Max(0, game.currentBet - human.currentBet);
+        int actualCall = Mathf.Min(toCall, human.chips);
+
+        GUILayout.BeginHorizontal(GUILayout.Height(42f));
+
+        if (CasinoVisualsGUI.DrawActionSlot("pk_fold", "Pas", "F", canAct && bettingTurn, CasinoPalette.Crimson, 0f, 40f))
+            ApplyHumanAction(-1, toCall);
+
+        string callLabel = bettingTurn && toCall > 0
+            ? (actualCall == human.chips ? $"Va Banque {actualCall}$" : $"Wyrównaj {actualCall}$") : "Czekam (0$)";
+        if (CasinoVisualsGUI.DrawActionSlot("pk_call", callLabel, "C", canAct && bettingTurn, CasinoPalette.SageGreen, 0f, 40f))
+            ApplyHumanAction(toCall, toCall);
+
+        bool canRaise = bettingTurn && game.CanPlayerRaise(human);
+        int maxBet = human.currentBet + human.chips;
+        int raiseTo = Mathf.Min(game.MinimumRaiseTo, maxBet);
+        string raiseLabel = !bettingTurn ? "Podbij"
+            : raiseTo == maxBet ? $"Va Banque {raiseTo}$"
+            : game.currentBet == 0 ? $"Postaw {raiseTo}$" : $"Podbij {raiseTo}$";
+        if (CasinoVisualsGUI.DrawActionSlot("pk_raise", raiseLabel, "R", canAct && canRaise, CasinoPalette.Brass, 0f, 40f))
+            ApplyHumanAction(raiseTo, toCall);
 
         if (game.CanStartHand)
         {
-            string caption = game.phase == PokerPhase.Finished
-                ? "Nowa reka [Spacja]"
-                : "Rozdaj pierwsza reke [Spacja]";
-            if (GUILayout.Button(caption, buttonStyle, GUILayout.Height(38f)))
+            bool canStart = game.players.Count(p => p.chips > 0) >= 2;
+            if (CasinoVisualsGUI.DrawActionSlot("pk_draw_start", game.phase == PokerPhase.Finished ? "Nowa ręka" : "Rozdaj",
+                "Spacja", canAct && canStart, CasinoPalette.SageGreen, 0f, 40f))
                 StartNewHand();
-            GUILayout.Space(6f);
         }
-
-        GUILayout.Label($"Kajtek: {human.chips}$   Ostrozny: {ai1.chips}$   Ryzykant: {ai2.chips}$", headerStyle);
-        GUILayout.Label($"Pula: {game.pot}$   Zaklad: {game.currentBet}$   Faza: {PhaseName(game.phase)}", labelStyle);
-        if (!string.IsNullOrEmpty(actionFlash))
+        else
         {
-            GUILayout.Space(6f);
-            GUILayout.Label("> " + actionFlash, headerStyle);
-        }
-
-        GUILayout.Space(8f);
-        DrawPokerTable(Mathf.Max(1f, panelWidth - 20f));
-
-        GUILayout.Space(8f);
-
-        if (game.IsAnimating)
-        {
-            GUILayout.Label("... trwa wymiana kart ...", headerStyle);
-        }
-        else if (game.WaitingForDiscard(human))
-        {
-            int count = selectedForDiscard.Count;
-            GUILayout.Label("Kliknij karty, ktore chcesz wymienic (maks. 4).", labelStyle);
-            bool wasGuiEnabled = GUI.enabled;
-            GUI.enabled = wasGuiEnabled && actionFlashTimer <= 0f;
-            if (GUILayout.Button($"Wymien zaznaczone ({count}) [D]", buttonStyle, GUILayout.Height(38f)))
+            string drawLabel = selectedForDiscard.Count == 0 ? "✓ Bez wymiany" : $"↻ Wymień ({selectedForDiscard.Count}/4)";
+            if (CasinoVisualsGUI.DrawActionSlot("pk_draw_start", drawLabel, "D", canAct && game.WaitingForDiscard(human), CasinoPalette.SeaTeal, 0f, 40f))
                 ApplyHumanDiscard();
-            GUI.enabled = wasGuiEnabled;
-        }
-        else if (game.ActivePlayer is HumanPokerPlayer &&
-                 (game.phase == PokerPhase.FirstBetting || game.phase == PokerPhase.SecondBetting))
-        {
-            int toCall = game.currentBet - human.currentBet;
-            GUILayout.Label($"Do wyrownania: {toCall}$", labelStyle);
-            bool wasGuiEnabled = GUI.enabled;
-            GUI.enabled = wasGuiEnabled && actionFlashTimer <= 0f;
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Pas [F]", buttonStyle, GUILayout.Height(36f), GUILayout.ExpandWidth(true)))
-                ApplyHumanAction(-1, toCall);
-            if (GUILayout.Button("Check/Call [C]", buttonStyle, GUILayout.Height(36f), GUILayout.ExpandWidth(true)))
-                ApplyHumanAction(toCall, toCall);
-            if (GUILayout.Button("Raise [R]", buttonStyle, GUILayout.Height(36f), GUILayout.ExpandWidth(true)))
-                ApplyHumanAction(game.currentBet + game.bigBlind * 2, toCall);
-            GUILayout.EndHorizontal();
-            GUI.enabled = wasGuiEnabled;
-        }
-        if (game.phase == PokerPhase.Finished && lastResultLines.Count > 0)
-        {
-            GUILayout.Space(10f);
-            GUILayout.Label("WYNIK RUNDY", headerStyle);
-            foreach (var line in lastResultLines)
-                GUILayout.Label(line, winStyle);
         }
 
-        GUILayout.EndScrollView();
-        GUILayout.EndArea();
+        GUILayout.EndHorizontal();
     }
 
     private void StartNewHand()
     {
         selectedForDiscard.Clear();
-        lastResultLines.Clear();
         game.StartNewHand();
-        CaptureState();
-    }
-
-    private string PhaseName(PokerPhase phase)
-    {
-        switch (phase)
-        {
-            case PokerPhase.Idle: return "gotowy";
-            case PokerPhase.Dealing: return "rozdawanie";
-            case PokerPhase.FirstBetting: return "1. licytacja";
-            case PokerPhase.Draw: return "wymiana";
-            case PokerPhase.SecondBetting: return "2. licytacja";
-            case PokerPhase.Showdown: return "showdown";
-            case PokerPhase.Finished: return "koniec";
-            default: return phase.ToString();
-        }
-    }
-
-    private void DrawPokerTable(float panelWidth)
-    {
-        float tableHeight = Mathf.Clamp(Screen.height * 0.43f, 260f, 360f);
-        Rect tableRect = GUILayoutUtility.GetRect(panelWidth, tableHeight,
-            GUILayout.ExpandWidth(true), GUILayout.Height(tableHeight));
-        CardDisplayGUI.DrawTableBackground(tableRect);
-        GUI.Label(new Rect(tableRect.x + tableRect.width * 0.4f,
-            tableRect.y + tableRect.height * 0.43f, tableRect.width * 0.2f, 24f),
-            "POKER", smallStyle);
-
-        DrawPokerSeat(new Rect(tableRect.x + tableRect.width * 0.025f,
-            tableRect.y + tableRect.height * 0.05f, tableRect.width * 0.44f,
-            tableRect.height * 0.43f), ai1);
-        DrawPokerSeat(new Rect(tableRect.x + tableRect.width * 0.535f,
-            tableRect.y + tableRect.height * 0.05f, tableRect.width * 0.44f,
-            tableRect.height * 0.43f), ai2);
-        DrawPokerSeat(new Rect(tableRect.x + tableRect.width * 0.21f,
-            tableRect.y + tableRect.height * 0.53f, tableRect.width * 0.58f,
-            tableRect.height * 0.44f), human);
-    }
-
-    private void DrawPokerSeat(Rect seatRect, PokerPlayer player)
-    {
-        bool isCurrentTurn = IsDecisionPhase() && game.ActivePlayer == player;
-        string status;
-        if (player.hand.Count == 0) status = "brak kart";
-        else if (player.folded) status = "PAS";
-        else if (player.allIn) status = "ALL-IN";
-        else if (player is HumanPokerPlayer && game.WaitingForDiscard(player))
-            status = "Wybierz karty do wymiany";
-        else if (player.hasDiscarded) status = "po wymianie";
-        else status = $"stawka {player.currentBet}$";
-
-        Color previousColor = GUI.color;
-        if (player.folded)
-            GUI.color = new Color(1f, 0.45f, 0.45f);
-        else if (isCurrentTurn)
-            GUI.color = player is HumanPokerPlayer
-                ? new Color(0.55f, 1f, 0.6f)
-                : new Color(1f, 0.85f, 0.4f);
-        if (isCurrentTurn)
-            DrawTurnMarker(seatRect, GUI.color);
-        GUI.Label(new Rect(seatRect.x + (isCurrentTurn ? 18f : 0f), seatRect.y,
-                seatRect.width - (isCurrentTurn ? 18f : 0f), 30f),
-            $"{player.name}  ({player.chips}$) - {status}", labelStyle);
-        GUI.color = previousColor;
-        if (player.hand.Count == 0)
-        {
-            GUI.Label(new Rect(seatRect.x, seatRect.y + 30f, seatRect.width, 20f), "-", labelStyle);
-            return;
-        }
-
-        bool isHuman = player is HumanPokerPlayer;
-        bool canSelect = isHuman && actionFlashTimer <= 0f && game.WaitingForDiscard(human);
-        bool faceDown = !isHuman && game.phase != PokerPhase.Finished;
-        Color cardTint = player.folded
-            ? new Color(0.9f, 0.12f, 0.12f, 0.34f)
-            : IsDecisionPhase() && !isCurrentTurn
-                ? new Color(0.25f, 0.25f, 0.25f, 0.48f)
-                : Color.clear;
-        float cardWidth = Mathf.Clamp((seatRect.width - 30f) / 5.5f, 20f, 54f);
-        float cardHeight = cardWidth * 1.42f;
-        float spacing = 3f;
-        float totalWidth = player.hand.Count * cardWidth + (player.hand.Count - 1) * spacing;
-        float startX = seatRect.x + (seatRect.width - totalWidth) * 0.5f;
-        float cardY = seatRect.y + 31f;
-
-        if (isHuman)
-            humanCardRects = new Rect[human.hand.Count];
-
-        for (int i = 0; i < player.hand.Count; i++)
-        {
-            var cardRect = new Rect(startX + i * (cardWidth + spacing), cardY,
-                cardWidth, cardHeight);
-            bool selected = game.phase == PokerPhase.Draw &&
-                (isHuman ? selectedForDiscard.Contains(i) : player.cardsToDiscard.Contains(i));
-            bool clicked = CardDisplayGUI.DrawCardAt(player.hand[i], cardArt, faceDown,
-                canSelect, selected, cardRect, out bool dragSelected, dragGroupId, i, cardTint);
-            if (isHuman)
-                humanCardRects[i] = cardRect;
-            if (clicked)
-                ToggleDiscardSelection(i);
-            if (dragSelected)
-                SelectDiscardCard(i);
-        }
-    }
-
-    private void DrawTurnMarker(Rect seatRect, Color markerColor)
-    {
-        Color previousColor = GUI.color;
-        GUI.color = markerColor;
-        GUI.Label(new Rect(seatRect.x, seatRect.y, 18f, 28f), "●", headerStyle);
-        GUI.color = previousColor;
-    }
-
-    private void ToggleDiscardSelection(int index)
-    {
-        if (selectedForDiscard.Contains(index))
-            selectedForDiscard.Remove(index);
-        else if (selectedForDiscard.Count < 4)
-            selectedForDiscard.Add(index);
-    }
-
-    private void SelectDiscardCard(int index)
-    {
-        if (index >= 0 && !selectedForDiscard.Contains(index) && selectedForDiscard.Count < 4)
-            selectedForDiscard.Add(index);
+        humanActionPauseTimer = CasinoGameTiming.ActionPause;
     }
 
     private void ApplyHumanDiscard()
@@ -424,56 +319,31 @@ public class PokerTester : MonoBehaviour
         var list = new List<int>(selectedForDiscard);
         selectedForDiscard.Clear();
         game.PerformDiscard(human, list);
-        Flash($"Wymieniasz {list.Count} kart.");
+        humanActionPauseTimer = CasinoGameTiming.ActionPause;
     }
 
     private void ApplyHumanAction(int action, int toCall)
     {
         game.ApplyAction(human, action, toCall);
-        if (game.log.Count > 0)
-            Flash(game.log[game.log.Count - 1]);
-    }
-
-    private bool IsDecisionPhase()
-    {
-        bool phaseAllowsAction = game.phase == PokerPhase.FirstBetting
-            || game.phase == PokerPhase.Draw
-            || game.phase == PokerPhase.SecondBetting;
-        return phaseAllowsAction && game.players.Count(player => !player.folded) > 1;
+        humanActionPauseTimer = CasinoGameTiming.ActionPause;
     }
 
     private void ReadKeys()
     {
         var k = Keyboard.current;
-        if (k == null) return;
-        if (k.spaceKey.wasPressedThisFrame && game.CanStartHand)
-        {
-            StartNewHand();
+        if (k == null || humanActionPauseTimer > 0f) return;
+
+        if (k.spaceKey.wasPressedThisFrame && game.CanStartHand) { StartNewHand(); return; }
+        if (game.IsTransitionPending) return;
+
+        if (game.WaitingForDiscard(human) && k.dKey.wasPressedThisFrame) ApplyHumanDiscard();
+        if (!(game.ActivePlayer is HumanPokerPlayer) || (game.phase != PokerPhase.FirstBetting && game.phase != PokerPhase.SecondBetting))
             return;
-        }
 
-        if (game.WaitingForDiscard(human) && k.dKey.wasPressedThisFrame)
-            ApplyHumanDiscard();
-
-        if (!(game.ActivePlayer is HumanPokerPlayer)) return;
-        if (game.phase != PokerPhase.FirstBetting && game.phase != PokerPhase.SecondBetting) return;
-
-        int toCall = game.currentBet - human.currentBet;
+        int toCall = Mathf.Max(0, game.currentBet - human.currentBet);
         if (k.fKey.wasPressedThisFrame) ApplyHumanAction(-1, toCall);
         if (k.cKey.wasPressedThisFrame) ApplyHumanAction(toCall, toCall);
-        if (k.rKey.wasPressedThisFrame) ApplyHumanAction(game.currentBet + game.bigBlind * 2, toCall);
-    }
-
-    private void EnsureStyles()
-    {
-        if (labelStyle != null) return;
-        labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 15, wordWrap = true };
-        labelStyle.normal.textColor = Color.white;
-        headerStyle = new GUIStyle(labelStyle) { fontSize = 18, fontStyle = FontStyle.Bold };
-        smallStyle = new GUIStyle(labelStyle) { fontSize = 13 };
-        smallStyle.normal.textColor = new Color(0.8f, 0.8f, 0.8f);
-        winStyle = new GUIStyle(labelStyle);
-        winStyle.normal.textColor = new Color(0.55f, 1f, 0.55f);
-        buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 14, wordWrap = true };
+        if (k.rKey.wasPressedThisFrame && game.CanPlayerRaise(human))
+            ApplyHumanAction(Mathf.Min(game.MinimumRaiseTo, human.currentBet + human.chips), toCall);
     }
 }

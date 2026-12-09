@@ -1,26 +1,38 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
-// Temporary entry point for the test scene; physical tables can replace it by enabling a game tester directly.
+// Tymczasowe menu do testowania gier; docelowo zostanie zastąpione podchodzeniem do stołów 3D w kajucie.
 public class GameSelector : MonoBehaviour
 {
     public bool showSelection = true;
+
+    [Header("In-Scene Fallback Testers")]
     public BlackjackTester blackjack;
     public PokerTester poker;
     public DiceGameTester diceGame;
 
-    void Awake()
-    {
-        if (blackjack != null) blackjack.enabled = false;
-        if (poker != null) poker.enabled = false;
-        if (diceGame != null) diceGame.enabled = false;
-    }
+    [Header("Standalone Scenes (optional)")]
+    public bool loadSeparateScenes = true;
+    public string blackjackSceneName = "BlackjackScene";
+    public string pokerSceneName = "PokerScene";
+    public string diceSceneName = "TysiacScene";
+
+    [Header("Temporary Test UI")]
+    public bool showTemporaryLuckToggle = true;
+
+    void Awake() => DisableAll();
 
     public void ReturnToSelection()
     {
+        DisableAll();
+        showSelection = true;
+    }
+
+    private void DisableAll()
+    {
         if (blackjack != null) blackjack.enabled = false;
         if (poker != null) poker.enabled = false;
         if (diceGame != null) diceGame.enabled = false;
-        showSelection = true;
     }
 
     void OnGUI()
@@ -29,78 +41,65 @@ public class GameSelector : MonoBehaviour
 
         float marginX = Mathf.Min(16f, Screen.width * 0.05f);
         float marginY = Mathf.Min(16f, Screen.height * 0.05f);
-        float areaWidth = Mathf.Min(440f, Mathf.Max(1f, Screen.width - marginX * 2f));
-        float areaHeight = Mathf.Min(400f, Mathf.Max(1f, Screen.height - marginY * 2f));
-        float areaLeft = (Screen.width - areaWidth) / 2f;
-        float areaTop = (Screen.height - areaHeight) / 2f;
-        float buttonHeight = Mathf.Min(70f, areaHeight * 0.18f);
+        float areaW = Mathf.Min(400f, Mathf.Max(220f, Screen.width - marginX * 2f));
+        float areaH = Mathf.Min(360f, Mathf.Max(220f, Screen.height - marginY * 2f));
+        float left = (Screen.width - areaW) * 0.5f;
+        float top = (Screen.height - areaH) * 0.5f;
 
         var title = new GUIStyle(GUI.skin.label)
         {
-            fontSize = (int)Mathf.Clamp(areaWidth * 0.08f, 12f, 30f),
+            fontSize = (int)Mathf.Clamp(areaW * 0.068f, 16f, 26f),
+            fontStyle = FontStyle.Bold,
             alignment = TextAnchor.MiddleCenter
         };
-        title.normal.textColor = Color.white;
+        title.normal.textColor = CasinoPalette.Parchment;
 
-        var btn = new GUIStyle(GUI.skin.button)
+        if (showTemporaryLuckToggle)
         {
-            fontSize = (int)Mathf.Clamp(areaWidth * 0.06f, 12f, 22f),
-            wordWrap = true
-        };
-
-        GUILayout.BeginArea(new Rect(0f, 0f, Screen.width, 36f));
-        CasinoLuckBoostGUI.DrawToggle(btn);
-        GUILayout.EndArea();
-
-        GUILayout.BeginArea(new Rect(areaLeft, areaTop, areaWidth, areaHeight));
-        GUILayout.Label("Wybierz grę", title, GUILayout.ExpandWidth(true), GUILayout.Height(Mathf.Min(40f, areaHeight * 0.15f)));
-        GUILayout.Space(Mathf.Min(30f, areaHeight * 0.08f));
-
-        if (GUILayout.Button("Blackjack", btn, GUILayout.ExpandWidth(true), GUILayout.Height(buttonHeight)))
-        {
-            if (blackjack == null)
-                Debug.LogError("GameSelector nie ma przypisanego BlackjackTester.", this);
-            else
-            {
-                if (poker != null) poker.enabled = false;
-                if (diceGame != null) diceGame.enabled = false;
-                blackjack.enabled = true;
-                showSelection = false;
-            }
+            GUILayout.BeginArea(new Rect(12f, 14f, Mathf.Max(1f, Screen.width - 24f), 34f));
+            CasinoLuckBoostGUI.DrawToggle(null);
+            GUILayout.EndArea();
         }
 
-        GUILayout.Space(Mathf.Min(20f, areaHeight * 0.05f));
+        Rect panelRect = new Rect(left, top, areaW, areaH);
+        if (Event.current.type == EventType.Repaint)
+            CardDisplayGUI.DrawTableBackground(panelRect);
 
-        if (GUILayout.Button("Poker", btn, GUILayout.ExpandWidth(true), GUILayout.Height(buttonHeight)))
-        {
-            if (poker == null)
-                Debug.LogError("GameSelector nie ma przypisanego PokerTester.", this);
-            else
-            {
-                if (blackjack != null) blackjack.enabled = false;
-                if (diceGame != null) diceGame.enabled = false;
-                poker.StartGame();
-                poker.enabled = true;
-                showSelection = false;
-            }
-        }
+        float pad = 26f;
+        float btnH = Mathf.Clamp((areaH - 130f) / 3f, 42f, 62f);
+        GUILayout.BeginArea(new Rect(left + pad, top + 22f, areaW - pad * 2f, areaH - 44f));
+        GUILayout.Label("Wybierz grę", title, GUILayout.ExpandWidth(true), GUILayout.Height(36f));
+        GUILayout.Space(18f);
 
-        GUILayout.Space(Mathf.Min(20f, areaHeight * 0.05f));
+        if (CasinoVisualsGUI.DrawActionSlot("menu_bj", "Blackjack", null, true, CasinoPalette.Brass, 0f, btnH))
+            LaunchGame(blackjackSceneName, blackjack, () => blackjack.OpenGame());
+        GUILayout.Space(12f);
 
-        if (GUILayout.Button("Tysiąc", btn, GUILayout.ExpandWidth(true), GUILayout.Height(buttonHeight)))
-        {
-            if (diceGame == null)
-                Debug.LogError("GameSelector nie ma przypisanego DiceGameTester.", this);
-            else
-            {
-                if (blackjack != null) blackjack.enabled = false;
-                if (poker != null) poker.enabled = false;
-                diceGame.enabled = true;
-                diceGame.StartGame();
-                showSelection = false;
-            }
-        }
+        if (CasinoVisualsGUI.DrawActionSlot("menu_poker", "Poker", null, true, CasinoPalette.SageGreen, 0f, btnH))
+            LaunchGame(pokerSceneName, poker, () => poker.OpenGame());
+        GUILayout.Space(12f);
+
+        if (CasinoVisualsGUI.DrawActionSlot("menu_dice", "Tysiąc", null, true, CasinoPalette.Brass, 0f, btnH))
+            LaunchGame(diceSceneName, diceGame, () => diceGame.OpenGame());
 
         GUILayout.EndArea();
+    }
+
+    // Jeśli osobna scena jest dodana w Build Settings to ją odpala, a jak nie to włącza grę tutaj na scenie
+    private void LaunchGame(string sceneName, MonoBehaviour tester, System.Action openAction)
+    {
+        if (loadSeparateScenes && !string.IsNullOrEmpty(sceneName) && Application.CanStreamedLevelBeLoaded(sceneName))
+        {
+            SceneManager.LoadScene(sceneName);
+            return;
+        }
+        if (tester == null)
+        {
+            Debug.LogError($"GameSelector nie ma przypisanego skryptu dla {sceneName}.", this);
+            return;
+        }
+        DisableAll();
+        openAction();
+        showSelection = false;
     }
 }

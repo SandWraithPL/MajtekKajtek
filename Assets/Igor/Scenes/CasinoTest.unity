@@ -295,7 +295,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::BlackjackTester
   selector: {fileID: 1817759634}
   cardArt: {fileID: 0}
-  actionDelay: 1.2
+  actionDelay: 0.5
 --- !u!114 &1817759634
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -1,24 +1,15 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
-public enum PokerPhase
-{
-    Idle,
-    Dealing,
-    FirstBetting,
-    Draw,
-    SecondBetting,
-    Showdown,
-    Finished
-}
+public enum PokerPhase { Idle, Dealing, FirstBetting, Draw, SecondBetting, Showdown, Finished }
 
+// Logika 5-kartowego Pokera dobieranego (ciemne -> rozdanie -> 1. licytacja -> wymiana -> 2. licytacja -> wyłożenie kart)
 public class PokerGame
 {
-    private sealed class SidePot
-    {
-        public int amount;
-        public List<PokerPlayer> eligible;
-    }
+    private sealed class SidePot { public int amount; public List<PokerPlayer> eligible; }
+
+    public const int MaxRaisesPerStreet = 3; // Limit podbić w jednej rundzie, żeby gra się nie zapętlała
 
     public List<PokerPlayer> players = new List<PokerPlayer>();
     public int pot;
@@ -30,19 +21,18 @@ public class PokerGame
     public int currentPlayerIndex;
     public List<string> log = new List<string>();
     public readonly Dictionary<PokerPlayer, int> lastPayouts = new Dictionary<PokerPlayer, int>();
+    public int raisesThisStreet { get; private set; }
 
-    // Rake - prowizja kasyna (5%)
-    public float rakePercent = 0.05f;
+    public float rakePercent = 0.05f; // Prowizja kasyna 5%
     public int lastRake;
+    public float actionDelay = CasinoGameTiming.ActionPause;
+    public float drawAnimationDelay = CasinoGameTiming.ActionPause;
 
     private Deck deck;
     private readonly Queue<PokerPlayer> dealQueue = new Queue<PokerPlayer>();
-    private float dealTimer;
-    private int firstPlayerToAct;
     private readonly HashSet<PokerPlayer> actedThisStreet = new HashSet<PokerPlayer>();
-
-    public float drawAnimationDelay = 0.25f;
-    private float drawTimer;
+    private float dealTimer, actionTimer, drawTimer;
+    private int firstPlayerToAct, lastFullRaiseSize;
     private PokerPlayer animatingPlayer;
     private List<Card> cardsToAdd = new List<Card>();
     private List<int> indicesToRemove = new List<int>();
@@ -51,19 +41,29 @@ public class PokerGame
     public PokerPlayer ActivePlayer =>
         currentPlayerIndex >= 0 && currentPlayerIndex < players.Count ? players[currentPlayerIndex] : null;
     public bool CanStartHand => phase == PokerPhase.Idle || phase == PokerPhase.Finished;
-
-    public bool WaitingForDiscard(PokerPlayer p)
-    {
-        return phase == PokerPhase.Draw && !p.folded && !p.allIn && !p.hasDiscarded
-               && !animating && p is HumanPokerPlayer;
-    }
-
+    public int MinimumRaiseTo => currentBet + lastFullRaiseSize;
     public bool IsAnimating => animating;
+    public bool CanRaise => raisesThisStreet < MaxRaisesPerStreet && CountBettablePlayers() > 1;
+    public int CountBettablePlayers() => players.Count(p => !p.folded && !p.allIn);
+
+    public bool CanPlayerRaise(PokerPlayer p) =>
+        p != null && !p.folded && !p.allIn && CanRaise && p.chips > Math.Max(0, currentBet - p.currentBet);
+
+    public bool WaitingForDiscard(PokerPlayer p) =>
+        phase == PokerPhase.Draw && p != null && p == ActivePlayer && !p.folded
+        && !p.allIn && !p.hasDiscarded && !animating && p is HumanPokerPlayer;
+
+    // True kiedy faza się właśnie kończy (wtedy UI na 0.5s nie podświetla nikogo jako aktywnego)
+    public bool IsTransitionPending =>
+        phase == PokerPhase.Dealing || phase == PokerPhase.Showdown || animating
+        || ((phase == PokerPhase.FirstBetting || phase == PokerPhase.SecondBetting || phase == PokerPhase.Draw)
+            && (players.Count(p => !p.folded) <= 1
+                || (phase == PokerPhase.Draw ? IsDrawRoundComplete() : IsBettingRoundComplete())));
 
     public void StartNewHand()
     {
-        var fundedPlayers = players.Where(p => p.chips > 0).ToList();
-        if (fundedPlayers.Count < 2)
+        var funded = players.Where(p => p.chips > 0).ToList();
+        if (funded.Count < 2)
         {
             phase = PokerPhase.Finished;
             log.Clear();
@@ -72,10 +72,8 @@ public class PokerGame
         }
 
         deck = new Deck();
-        pot = 0;
-        currentBet = 0;
-        currentPlayerIndex = 0;
-        lastRake = 0;
+        pot = currentBet = raisesThisStreet = currentPlayerIndex = lastRake = 0;
+        lastFullRaiseSize = bigBlind;
         lastPayouts.Clear();
         actedThisStreet.Clear();
         log.Clear();
@@ -84,20 +82,20 @@ public class PokerGame
         cardsToAdd.Clear();
         indicesToRemove.Clear();
         dealQueue.Clear();
-        dealTimer = 0f;
+        dealTimer = actionTimer = 0f;
 
         dealerIndex = NextFundedPlayerIndex(dealerIndex);
-        for (int i = 0; i < players.Count; i++)
+        foreach (var p in players)
         {
-            players[i].ResetForHand();
-            if (players[i].chips == 0)
-                players[i].folded = true;
+            p.ResetForHand();
+            if (p.chips == 0) p.folded = true;
         }
 
+        // Ustawiamy pozycje: Dealer -> Mała ciemna -> Duża ciemna -> pierwszy gracz do ruchu
         players[dealerIndex].isDealer = true;
-        int sb = fundedPlayers.Count == 2 ? dealerIndex : NextFundedPlayerIndex(dealerIndex);
+        int sb = funded.Count == 2 ? dealerIndex : NextFundedPlayerIndex(dealerIndex);
         int bb = NextFundedPlayerIndex(sb);
-        firstPlayerToAct = fundedPlayers.Count == 2 ? dealerIndex : NextFundedPlayerIndex(bb);
+        firstPlayerToAct = funded.Count == 2 ? dealerIndex : NextFundedPlayerIndex(bb);
         players[sb].isSmallBlind = true;
         players[bb].isBigBlind = true;
 
@@ -106,27 +104,144 @@ public class PokerGame
         currentBet = bigBlind;
 
         for (int r = 0; r < 5; r++)
-            foreach (var p in fundedPlayers)
-                dealQueue.Enqueue(p);
+            foreach (var p in funded) dealQueue.Enqueue(p);
 
         currentPlayerIndex = firstPlayerToAct;
         phase = PokerPhase.Dealing;
     }
 
-    private int NextFundedPlayerIndex(int fromIndex)
+    // Główna pętla pokera z wymuszonymi przerwami 0.5s przed każdym ruchem i zmianą fazy
+    public void Tick(float deltaTime)
     {
-        for (int step = 1; step <= players.Count; step++)
+        if (phase == PokerPhase.Idle || phase == PokerPhase.Finished) return;
+        if (phase == PokerPhase.Dealing) { AnimateDealStep(deltaTime); return; }
+        if (animating) { AnimateDrawStep(deltaTime); return; }
+
+        if (phase == PokerPhase.Showdown)
         {
-            int index = (fromIndex + step) % players.Count;
-            if (players[index].chips > 0)
-                return index;
+            if (WaitPause(deltaTime)) SettleShowdown();
+            return;
         }
-        return -1;
+
+        var active = players.Where(p => !p.folded).ToList();
+        if (active.Count == 1)
+        {
+            if (WaitPause(deltaTime)) AwardPot(active[0]);
+            return;
+        }
+
+        if (phase == PokerPhase.FirstBetting || phase == PokerPhase.SecondBetting)
+        {
+            if (IsBettingRoundComplete())
+            {
+                if (!WaitPause(deltaTime)) return;
+                if (phase == PokerPhase.FirstBetting) StartDrawPhase();
+                else BeginShowdown();
+                return;
+            }
+
+            var p = ActivePlayer;
+            // Gracz już spasował lub jest All-In - czekamy 0.5s zanim przejdziemy do następnego,
+            // żeby każda zmiana aktywnego gracza miała przerwę (też gdy NPC pasują pod rząd)
+            if (p == null || p.folded || p.allIn)
+            {
+                if (!WaitPause(deltaTime)) return;
+                NextPlayer();
+                return;
+            }
+            if (p is HumanPokerPlayer || !WaitPause(deltaTime)) return;
+
+            int toCall = Math.Max(0, currentBet - p.currentBet);
+            ApplyAction(p, p.DecideAction(this, toCall), toCall);
+        }
+        else if (phase == PokerPhase.Draw)
+        {
+            if (IsDrawRoundComplete())
+            {
+                if (!WaitPause(deltaTime)) return;
+                if (CountBettablePlayers() <= 1) BeginShowdown();
+                else StartSecondBetting();
+                return;
+            }
+
+            var p = ActivePlayer;
+            // To samo co w licytacji - czekamy 0.5s przed przeskoczeniem gracza który spasował lub wymienił już karty
+            if (p == null || p.folded || p.allIn || p.hasDiscarded)
+            {
+                if (!WaitPause(deltaTime)) return;
+                NextPlayerInDraw();
+                return;
+            }
+            if (p is HumanPokerPlayer || !WaitPause(deltaTime)) return;
+
+            BeginAnimatedDraw(p, p.DecideDiscard(this));
+        }
     }
 
-    private void PostBlind(PokerPlayer p, int amount)
+    public void ApplyAction(PokerPlayer p, int action, int toCall)
     {
-        int actual = System.Math.Min(amount, p.chips);
+        if (p == null || (phase != PokerPhase.FirstBetting && phase != PokerPhase.SecondBetting)
+            || p != ActivePlayer || p.folded || p.allIn)
+            return;
+
+        toCall = Math.Max(0, currentBet - p.currentBet);
+        if (action < 0)
+        {
+            p.folded = true;
+            p.lastAction = PokerActionKind.Fold;
+            p.lastActionAmount = 0;
+            AddLog($"{p.name} pasuje.");
+        }
+        else if (action == toCall || action == 0)
+        {
+            ApplyCallOrCheck(p, toCall);
+        }
+        else
+        {
+            int oldBet = currentBet;
+            int targetBet = Math.Min(action, p.currentBet + p.chips);
+            int raiseSize = targetBet - oldBet;
+            bool isAllIn = targetBet == p.currentBet + p.chips;
+            bool isRaise = CanRaise && targetBet > oldBet && (raiseSize >= lastFullRaiseSize || isAllIn);
+
+            if (!isRaise)
+                ApplyCallOrCheck(p, toCall);
+            else
+            {
+                PutChips(p, targetBet - p.currentBet);
+                currentBet = targetBet;
+                if (raiseSize >= lastFullRaiseSize) { lastFullRaiseSize = raiseSize; actedThisStreet.Clear(); }
+                raisesThisStreet++;
+                p.raisedThisStreet = true;
+                p.lastAction = p.allIn ? PokerActionKind.AllIn : oldBet == 0 ? PokerActionKind.Bet : PokerActionKind.Raise;
+                p.lastActionAmount = targetBet;
+                AddLog($"{p.name} podbija do {p.currentBet}$.");
+            }
+        }
+
+        actedThisStreet.Add(p);
+        actionTimer = 0f;
+        NextPlayer();
+    }
+
+    public void PerformDiscard(PokerPlayer p, List<int> indices)
+    {
+        if (phase != PokerPhase.Draw || p != ActivePlayer || p.hasDiscarded || p.folded || p.allIn || animating)
+            return;
+        BeginAnimatedDraw(p, indices);
+    }
+
+    private bool WaitPause(float deltaTime)
+    {
+        actionTimer += deltaTime;
+        if (actionTimer < actionDelay) return false;
+        actionTimer = 0f;
+        return true;
+    }
+
+    private void PutChips(PokerPlayer p, int amount)
+    {
+        int actual = Math.Min(amount, p.chips);
         p.chips -= actual;
         p.currentBet += actual;
         p.totalBetThisHand += actual;
@@ -134,58 +249,28 @@ public class PokerGame
         if (p.chips == 0) p.allIn = true;
     }
 
-    public void Tick(float deltaTime)
+    private void PostBlind(PokerPlayer p, int amount)
     {
-        if (phase == PokerPhase.Dealing)
+        PutChips(p, amount);
+        p.lastAction = p.isSmallBlind ? PokerActionKind.SmallBlind : PokerActionKind.BigBlind;
+        p.lastActionAmount = p.currentBet;
+    }
+
+    private void ApplyCallOrCheck(PokerPlayer p, int toCall)
+    {
+        if (toCall > 0)
         {
-            AnimateDealStep(deltaTime);
-            return;
+            int before = p.currentBet;
+            PutChips(p, toCall);
+            p.lastAction = p.allIn ? PokerActionKind.AllIn : PokerActionKind.Call;
+            p.lastActionAmount = p.currentBet - before;
+            AddLog($"{p.name} sprawdza ({p.lastActionAmount}$).");
         }
-
-        if (animating)
+        else
         {
-            AnimateDrawStep(deltaTime);
-            return;
-        }
-
-        if (phase == PokerPhase.Idle || phase == PokerPhase.Finished || phase == PokerPhase.Showdown)
-            return;
-
-        var active = players.Where(p => !p.folded).ToList();
-        if (active.Count == 1)
-        {
-            AwardPot(active[0]);
-            return;
-        }
-
-        if (phase == PokerPhase.FirstBetting || phase == PokerPhase.SecondBetting)
-        {
-            if (AllBetsEqual() && EveryoneActed())
-            {
-                if (phase == PokerPhase.FirstBetting) StartDrawPhase();
-                else Showdown();
-                return;
-            }
-
-            var p = ActivePlayer;
-            if (p is HumanPokerPlayer) return;
-            int toCall = currentBet - p.currentBet;
-            int action = p.DecideAction(this, toCall);
-            ApplyAction(p, action, toCall);
-        }
-        else if (phase == PokerPhase.Draw)
-        {
-            var p = ActivePlayer;
-            if (p.folded || p.allIn || p.hasDiscarded)
-            {
-                NextPlayerInDraw();
-                return;
-            }
-
-            if (p is HumanPokerPlayer) return;
-
-            var toDiscard = p.DecideDiscard(this);
-            BeginAnimatedDraw(p, toDiscard);
+            p.lastAction = PokerActionKind.Check;
+            p.lastActionAmount = 0;
+            AddLog($"{p.name} czeka.");
         }
     }
 
@@ -197,61 +282,16 @@ public class PokerGame
 
         if (dealQueue.Count > 0)
         {
-            PokerPlayer player = dealQueue.Dequeue();
-            player.hand.Add(DrawForPlayer(player,
-                candidate => IsFavorableStartingCard(player.hand, candidate)));
+            var player = dealQueue.Dequeue();
+            player.hand.Add(DrawForPlayer(player, c => c.rank >= Rank.Jack || player.hand.Any(h => h.rank == c.rank)));
             return;
         }
 
         phase = PokerPhase.FirstBetting;
         currentPlayerIndex = firstPlayerToAct;
         SkipFoldedAndAllIn();
+        actionTimer = 0f;
         AddLog("Pierwsza licytacja.");
-    }
-
-    public void ApplyAction(PokerPlayer p, int action, int toCall)
-    {
-        if (action < 0)
-        {
-            p.folded = true;
-            AddLog($"{p.name} pasuje.");
-        }
-        else if (action == toCall || action == 0)
-        {
-            if (toCall > 0)
-            {
-                int actual = System.Math.Min(toCall, p.chips);
-                p.chips -= actual;
-                p.currentBet += actual;
-                p.totalBetThisHand += actual;
-                pot += actual;
-                if (p.chips == 0) p.allIn = true;
-                AddLog($"{p.name} sprawdza ({actual}$).");
-            }
-            else AddLog($"{p.name} czeka.");
-        }
-        else
-        {
-            int add = action - p.currentBet;
-            int actual = System.Math.Min(add, p.chips);
-            p.chips -= actual;
-            p.currentBet += actual;
-            p.totalBetThisHand += actual;
-            pot += actual;
-            currentBet = System.Math.Max(currentBet, p.currentBet);
-            if (p.chips == 0) p.allIn = true;
-            AddLog($"{p.name} podbija do {p.currentBet}$.");
-            actedThisStreet.Clear();
-        }
-
-        actedThisStreet.Add(p);
-        NextPlayer();
-    }
-
-    public void PerformDiscard(PokerPlayer p, List<int> indices)
-    {
-        if (phase != PokerPhase.Draw || p.hasDiscarded || p.folded) return;
-        BeginAnimatedDraw(p, indices);
     }
 
     private void BeginAnimatedDraw(PokerPlayer p, List<int> indices)
@@ -261,46 +301,28 @@ public class PokerGame
         animating = true;
         animatingPlayer = p;
         indicesToRemove = new List<int>(indices);
-        indicesToRemove.Sort((a, b) => b.CompareTo(a));
+        indicesToRemove.Sort((a, b) => b.CompareTo(a)); // Sortujemy od końca żeby indeksy się nie przesuwały przy usuwaniu
         p.cardsToDiscard.Clear();
         p.cardsToDiscard.AddRange(indicesToRemove);
 
         cardsToAdd.Clear();
-        for (int i = 0; i < indicesToRemove.Count; i++)
-        {
-            int discardIndex = indicesToRemove[i];
-            cardsToAdd.Add(DrawForPlayer(p,
-                candidate => IsFavorableReplacement(p.hand, discardIndex, candidate)));
-        }
+        foreach (int idx in indicesToRemove)
+            cardsToAdd.Add(DrawForPlayer(p, c => IsFavorableReplacement(p.hand, idx, c)));
 
         p.hasDiscarded = true;
-        drawTimer = 0f;
+        p.lastAction = PokerActionKind.Draw;
+        p.lastActionAmount = indicesToRemove.Count;
+        drawTimer = actionTimer = 0f;
         AddLog($"{p.name} wymienia {indices.Count} kart.");
     }
 
-    private Card DrawForPlayer(PokerPlayer player, System.Func<Card, bool> isFavorable)
-    {
-        if (!(player is HumanPokerPlayer))
-            return deck.Draw();
-
-        return CasinoLuckBoost.Draw(deck, isFavorable);
-    }
-
-    private bool IsFavorableStartingCard(List<Card> hand, Card candidate)
-    {
-        if (candidate.rank >= Rank.Jack)
-            return true;
-
-        return hand.Any(card => card.rank == candidate.rank);
-    }
+    private Card DrawForPlayer(PokerPlayer player, Func<Card, bool> isFavorable) =>
+        player is HumanPokerPlayer ? CasinoLuckBoost.Draw(deck, isFavorable) : CasinoLuckBoost.DrawUnfavorable(deck, isFavorable);
 
     private bool IsFavorableReplacement(List<Card> hand, int discardIndex, Card candidate)
     {
-        if (discardIndex < 0 || discardIndex >= hand.Count)
-            return false;
-
-        var candidateHand = new List<Card>(hand);
-        candidateHand[discardIndex] = candidate;
+        if (discardIndex < 0 || discardIndex >= hand.Count) return false;
+        var candidateHand = new List<Card>(hand) { [discardIndex] = candidate };
         return PokerHand.Compare(PokerHand.Evaluate(candidateHand), PokerHand.Evaluate(hand)) > 0;
     }
 
@@ -315,8 +337,7 @@ public class PokerGame
             int idx = indicesToRemove[0];
             indicesToRemove.RemoveAt(0);
             animatingPlayer.cardsToDiscard.Remove(idx);
-            if (idx >= 0 && idx < animatingPlayer.hand.Count)
-                animatingPlayer.hand.RemoveAt(idx);
+            if (idx >= 0 && idx < animatingPlayer.hand.Count) animatingPlayer.hand.RemoveAt(idx);
             return;
         }
 
@@ -330,34 +351,41 @@ public class PokerGame
         animating = false;
         animatingPlayer.cardsToDiscard.Clear();
         animatingPlayer = null;
+        actionTimer = 0f;
         NextPlayerInDraw();
+    }
+
+    private int NextFundedPlayerIndex(int from)
+    {
+        for (int step = 1; step <= players.Count; step++)
+        {
+            int idx = (from + step) % players.Count;
+            if (players[idx].chips > 0) return idx;
+        }
+        return -1;
     }
 
     private void NextPlayerInDraw()
     {
+        if (players.Count == 0) return;
         currentPlayerIndex = (currentPlayerIndex + 1) % players.Count;
-        int guard = 0;
-        while (players[currentPlayerIndex].folded || players[currentPlayerIndex].allIn
-               || players[currentPlayerIndex].hasDiscarded)
-        {
-            currentPlayerIndex = (currentPlayerIndex + 1) % players.Count;
-            guard++;
-            if (guard > players.Count * 2) break;
-        }
+        SkipNonDrawingPlayers();
+    }
 
-        if (players.All(p => p.folded || p.allIn || p.hasDiscarded))
-            StartSecondBetting();
+    private void SkipNonDrawingPlayers()
+    {
+        for (int g = 0; g < players.Count * 2 && (ActivePlayer.folded || ActivePlayer.allIn || ActivePlayer.hasDiscarded); g++)
+            currentPlayerIndex = (currentPlayerIndex + 1) % players.Count;
     }
 
     private void StartDrawPhase()
     {
         phase = PokerPhase.Draw;
+        raisesThisStreet = currentBet = 0;
+        actionTimer = 0f;
+        foreach (var p in players) { p.hasDiscarded = false; p.cardsToDiscard.Clear(); p.ResetForStreet(); }
         currentPlayerIndex = (dealerIndex + 1) % players.Count;
-        foreach (var p in players)
-        {
-            p.hasDiscarded = false;
-            p.cardsToDiscard.Clear();
-        }
+        SkipNonDrawingPlayers();
     }
 
     private void StartSecondBetting()
@@ -365,65 +393,54 @@ public class PokerGame
         phase = PokerPhase.SecondBetting;
         foreach (var p in players) p.ResetForStreet();
         actedThisStreet.Clear();
-        currentBet = 0;
+        currentBet = raisesThisStreet = 0;
+        lastFullRaiseSize = bigBlind;
+        actionTimer = 0f;
         currentPlayerIndex = (dealerIndex + 1) % players.Count;
         SkipFoldedAndAllIn();
     }
 
     private void NextPlayer()
     {
+        if (players.Count == 0) return;
         currentPlayerIndex = (currentPlayerIndex + 1) % players.Count;
         SkipFoldedAndAllIn();
     }
 
     private void SkipFoldedAndAllIn()
     {
-        int guard = 0;
-        while ((ActivePlayer.folded || ActivePlayer.allIn) && guard < players.Count * 2)
-        {
+        for (int g = 0; g < players.Count * 2 && (ActivePlayer.folded || ActivePlayer.allIn); g++)
             currentPlayerIndex = (currentPlayerIndex + 1) % players.Count;
-            guard++;
-        }
     }
 
     private bool AllBetsEqual()
     {
         var active = players.Where(p => !p.folded && !p.allIn).ToList();
-        if (active.Count == 0) return true;
-        return active.All(p => p.currentBet == currentBet);
+        return active.Count == 0 || active.All(p => p.currentBet == currentBet);
     }
 
-    private bool EveryoneActed()
-    {
-        foreach (var player in players)
-            if (!player.folded && !player.allIn && !actedThisStreet.Contains(player))
-                return false;
-        return true;
-    }
+    private bool EveryoneActed() => players.All(p => p.folded || p.allIn || actedThisStreet.Contains(p));
+    private bool IsBettingRoundComplete() => AllBetsEqual() && (EveryoneActed() || CountBettablePlayers() <= 1);
+    private bool IsDrawRoundComplete() => players.All(p => p.folded || p.allIn || p.hasDiscarded);
 
-    private void Showdown()
+    private void BeginShowdown()
     {
         phase = PokerPhase.Showdown;
-        var active = players.Where(p => !p.folded).ToList();
-        var evaluated = new Dictionary<PokerPlayer, PokerHand>();
+        actionTimer = 0f;
+        lastPayouts.Clear();
+        foreach (var p in players.Where(p => !p.folded))
+            AddLog($"{p.name}: {string.Join(" ", p.hand)} -> {PokerHand.Evaluate(p.hand).Name()}");
+    }
+
+    // Rozlicza główną pulę oraz pule boczne (side poty przy All-In) i pobiera 5% prowizji kasyna
+    private void SettleShowdown()
+    {
+        var evaluated = players.Where(p => !p.folded).ToDictionary(p => p, p => PokerHand.Evaluate(p.hand));
         var sidePots = new List<SidePot>();
         lastPayouts.Clear();
 
-        foreach (var p in active)
-        {
-            var handEval = PokerHand.Evaluate(p.hand);
-            AddLog($"{p.name}: {string.Join(" ", p.hand)} -> {handEval.Name()}");
-            evaluated[p] = handEval;
-        }
-
         int previousLevel = 0;
-        var contributionLevels = players
-            .Select(p => p.totalBetThisHand)
-            .Where(amount => amount > 0)
-            .Distinct()
-            .OrderBy(amount => amount);
-
-        foreach (int level in contributionLevels)
+        foreach (int level in players.Select(p => p.totalBetThisHand).Where(a => a > 0).Distinct().OrderBy(a => a))
         {
             var contributors = players.Where(p => p.totalBetThisHand >= level).ToList();
             int sidePot = (level - previousLevel) * contributors.Count;
@@ -435,80 +452,52 @@ public class PokerGame
                 contributors[0].chips += sidePot;
                 contributors[0].totalBetThisHand -= sidePot;
                 pot -= sidePot;
-                AddLog($"{contributors[0].name} odzyskuje niepokrytą stawkę {sidePot}$.");
                 continue;
             }
-
-            if (eligible.Count == 0)
-            {
-                if (sidePots.Count > 0)
-                    sidePots[sidePots.Count - 1].amount += sidePot;
-                continue;
-            }
-
+            if (eligible.Count == 0) { if (sidePots.Count > 0) sidePots[^1].amount += sidePot; continue; }
             sidePots.Add(new SidePot { amount = sidePot, eligible = eligible });
         }
 
-        float rakeRate = System.Math.Max(0f, System.Math.Min(1f, rakePercent));
-        lastRake = (int)(pot * rakeRate);
+        lastRake = (int)(pot * Math.Clamp(rakePercent, 0f, 1f));
         int rakeRemaining = lastRake;
-        foreach (var sidePot in sidePots)
+        foreach (var sp in sidePots)
         {
-            int sidePotRake = System.Math.Min(rakeRemaining, sidePot.amount);
-            rakeRemaining -= sidePotRake;
-            int payout = sidePot.amount - sidePotRake;
-            PokerHand best = evaluated[sidePot.eligible[0]];
-            foreach (var player in sidePot.eligible.Skip(1))
-                if (PokerHand.Compare(evaluated[player], best) > 0)
-                    best = evaluated[player];
-            var winners = sidePot.eligible
+            int spRake = Math.Min(rakeRemaining, sp.amount);
+            rakeRemaining -= spRake;
+            int payout = sp.amount - spRake;
+
+            PokerHand best = sp.eligible.Select(p => evaluated[p]).Aggregate((a, b) => PokerHand.Compare(b, a) > 0 ? b : a);
+            var winners = sp.eligible
                 .Where(p => PokerHand.Compare(evaluated[p], best) == 0)
                 .OrderBy(p => (players.IndexOf(p) - dealerIndex + players.Count - 1) % players.Count)
                 .ToList();
-            int share = payout / winners.Count;
-            int remainder = payout % winners.Count;
 
+            int share = payout / winners.Count, rem = payout % winners.Count;
             for (int i = 0; i < winners.Count; i++)
             {
-                int winnings = share + (i < remainder ? 1 : 0);
-                winners[i].chips += winnings;
-                if (!lastPayouts.ContainsKey(winners[i]))
-                    lastPayouts[winners[i]] = 0;
-                lastPayouts[winners[i]] += winnings;
+                int win = share + (i < rem ? 1 : 0);
+                winners[i].chips += win;
+                lastPayouts[winners[i]] = (lastPayouts.TryGetValue(winners[i], out int cur) ? cur : 0) + win;
             }
-
             AddLog($"{string.Join(", ", winners.Select(p => p.name))} wygrywa {payout}$ z ukladem {best.Name()}.");
         }
 
-        AddLog($"Kasyno pobiera rake {lastRake}$ ({rakePercent * 100}%).");
         pot = 0;
         phase = PokerPhase.Finished;
     }
 
     private void AwardPot(PokerPlayer winner)
     {
-        int maxOpponentContribution = players
-            .Where(p => p != winner)
-            .Select(p => p.totalBetThisHand)
-            .DefaultIfEmpty(0)
-            .Max();
-        int uncalled = System.Math.Max(0, winner.totalBetThisHand - maxOpponentContribution);
-        if (uncalled > 0)
-        {
-            winner.chips += uncalled;
-            winner.totalBetThisHand -= uncalled;
-            pot -= uncalled;
-        }
+        int maxOpp = players.Where(p => p != winner).Select(p => p.totalBetThisHand).DefaultIfEmpty(0).Max();
+        int uncalled = Math.Max(0, winner.totalBetThisHand - maxOpp);
+        if (uncalled > 0) { winner.chips += uncalled; winner.totalBetThisHand -= uncalled; pot -= uncalled; }
 
-        float rakeRate = System.Math.Max(0f, System.Math.Min(1f, rakePercent));
-        int rake = (int)(pot * rakeRate);
-        lastRake = rake;
-        int payout = pot - rake;
-
+        lastRake = (int)(pot * Math.Clamp(rakePercent, 0f, 1f));
+        int payout = pot - lastRake;
         winner.chips += payout;
         lastPayouts.Clear();
         lastPayouts[winner] = payout;
-        AddLog($"Wszyscy spasowali. Kasyno pobiera rake {rake}$. {winner.name} wygrywa {payout}$.");
+        AddLog($"Wszyscy spasowali. {winner.name} wygrywa {payout}$.");
         pot = 0;
         phase = PokerPhase.Finished;
     }

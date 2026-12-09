@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 
+// Wspólna baza dla gracza i botów w Blackjacku
 public abstract class BlackjackPlayer
 {
     public string name;
@@ -9,11 +10,8 @@ public abstract class BlackjackPlayer
     public bool insuranceDecided;
 
     public abstract bool WantsToHit(BlackjackGame game, BlackjackHand hand);
-
     public virtual bool WantsInsurance(BlackjackGame game) => false;
-
     public virtual bool WantsToDouble(BlackjackGame game, BlackjackHand hand) => false;
-
     public virtual bool WantsToSplit(BlackjackGame game, BlackjackHand hand) => false;
 
     public void Reset()
@@ -23,23 +21,18 @@ public abstract class BlackjackPlayer
         insuranceDecided = false;
     }
 
-    public bool AllHandsDone()
-    {
-        return hands.Count > 0 && hands.All(h => h.stand || h.bust);
-    }
+    public bool AllHandsDone() => hands.Count > 0 && hands.All(h => h.stand || h.bust);
 }
 
+// Człowiek klika w UI, więc tu decyzje są puste
 public class HumanPlayer : BlackjackPlayer
 {
     public override bool WantsToHit(BlackjackGame game, BlackjackHand hand) => false;
 }
 
-// Uproszczona strategia podstawowa: ubezpieczenie prawie nigdy się nie opłaca,
-// na 12-16 zostaje gdy krupier ma słabą kartę, dzieli asy i ósemki.
+// Bot grający z głową (prosta strategia kasynowa: nie bierze ubezpieczenia, dzieli asy i ósemki)
 public class StatisticalPlayer : BlackjackPlayer
 {
-    public override bool WantsInsurance(BlackjackGame game) => false;
-
     public override bool WantsToHit(BlackjackGame game, BlackjackHand hand)
     {
         int total = hand.Calculate();
@@ -47,44 +40,29 @@ public class StatisticalPlayer : BlackjackPlayer
         if (hand.IsSoft && total <= 17) return true;
         if (total >= 17) return false;
         if (total <= 11) return true;
-        return game.DealerUpcardValue() >= 7;
+        return game.DealerUpcardValue() >= 7; // przy 12-16 dobiera tylko jak krupier ma mocną kartę
     }
 
     public override bool WantsToDouble(BlackjackGame game, BlackjackHand hand)
     {
-        int total = hand.Calculate();
-        int up = game.DealerUpcardValue();
-        if (total == 11) return true;
-        if (total == 10) return up <= 9;
-        if (total == 9) return up >= 3 && up <= 6;
-        return false;
+        int total = hand.Calculate(), up = game.DealerUpcardValue();
+        return total == 11 || (total == 10 && up <= 9) || (total == 9 && up >= 3 && up <= 6);
     }
 
     public override bool WantsToSplit(BlackjackGame game, BlackjackHand hand)
     {
-        Rank rank = hand.cards[0].rank;
-        int up = game.DealerUpcardValue();
-        if (rank == Rank.Ace || rank == Rank.Eight) return true;
-        if (rank == Rank.Five || rank >= Rank.Ten) return false;
-        return up <= 6;
+        Rank r = hand.cards[0].rank;
+        if (r == Rank.Ace || r == Rank.Eight) return true;
+        if (r == Rank.Five || r >= Rank.Ten) return false;
+        return game.DealerUpcardValue() <= 6;
     }
 }
 
-// Celowo gra za ostro: dobiera do 18, bierze ubezpieczenie, dzieli każdą parę.
+// Bot ryzykant: zawsze ubezpiecza, dobiera aż do 19 i dzieli każdą parę
 public class RiskyPlayer : BlackjackPlayer
 {
     public override bool WantsInsurance(BlackjackGame game) => true;
-
-    public override bool WantsToHit(BlackjackGame game, BlackjackHand hand)
-    {
-        return hand.Calculate() < 19;
-    }
-
-    public override bool WantsToDouble(BlackjackGame game, BlackjackHand hand)
-    {
-        int total = hand.Calculate();
-        return total >= 9 && total <= 11;
-    }
-
+    public override bool WantsToHit(BlackjackGame game, BlackjackHand hand) => hand.Calculate() < 19;
+    public override bool WantsToDouble(BlackjackGame game, BlackjackHand hand) => hand.Calculate() is >= 9 and <= 11;
     public override bool WantsToSplit(BlackjackGame game, BlackjackHand hand) => true;
 }
