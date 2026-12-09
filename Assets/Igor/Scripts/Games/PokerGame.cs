@@ -28,6 +28,15 @@ public class PokerGame
     public float actionDelay = CasinoGameTiming.ActionPause;
     public float drawAnimationDelay = CasinoGameTiming.ActionPause;
 
+    // Ile kart leży teraz na zrzucie (muck) - rysowane jako wachlarzyk obok talii
+    public int MuckCount { get; private set; }
+
+    // Same odrzucone karty po kolei - Tester animuje ich lot na kupkę i na koniec wraca je do talii
+    public readonly List<Card> muckCards = new List<Card>();
+
+    // Postęp animacji tasowania 0..1; >0 blokuje start nowej ręki i jest tykany przez Tester
+    public float ShuffleProgress { get; set; }
+
     private Deck deck;
     private readonly Queue<PokerPlayer> dealQueue = new Queue<PokerPlayer>();
     private readonly HashSet<PokerPlayer> actedThisStreet = new HashSet<PokerPlayer>();
@@ -40,7 +49,7 @@ public class PokerGame
 
     public PokerPlayer ActivePlayer =>
         currentPlayerIndex >= 0 && currentPlayerIndex < players.Count ? players[currentPlayerIndex] : null;
-    public bool CanStartHand => phase == PokerPhase.Idle || phase == PokerPhase.Finished;
+    public bool CanStartHand => (phase == PokerPhase.Idle || phase == PokerPhase.Finished) && ShuffleProgress <= 0f;
     public int MinimumRaiseTo => currentBet + lastFullRaiseSize;
     public bool IsAnimating => animating;
     public bool CanRaise => raisesThisStreet < MaxRaisesPerStreet && CountBettablePlayers() > 1;
@@ -83,6 +92,8 @@ public class PokerGame
         indicesToRemove.Clear();
         dealQueue.Clear();
         dealTimer = actionTimer = 0f;
+        MuckCount = 0;
+        muckCards.Clear();
 
         dealerIndex = NextFundedPlayerIndex(dealerIndex);
         foreach (var p in players)
@@ -312,7 +323,7 @@ public class PokerGame
         p.hasDiscarded = true;
         p.lastAction = PokerActionKind.Draw;
         p.lastActionAmount = indicesToRemove.Count;
-        drawTimer = actionTimer = 0f;
+        drawTimer = actionTimer = 0f; // muck rośnie przy faktycznym odrzuceniu kart w AnimateDrawStep
         AddLog($"{p.name} wymienia {indices.Count} kart.");
     }
 
@@ -337,7 +348,13 @@ public class PokerGame
             int idx = indicesToRemove[0];
             indicesToRemove.RemoveAt(0);
             animatingPlayer.cardsToDiscard.Remove(idx);
-            if (idx >= 0 && idx < animatingPlayer.hand.Count) animatingPlayer.hand.RemoveAt(idx);
+            if (idx >= 0 && idx < animatingPlayer.hand.Count)
+            {
+                Card mucked = animatingPlayer.hand[idx];
+                animatingPlayer.hand.RemoveAt(idx);
+                muckCards.Add(mucked); // karta odlatuje na kupkę muck - animację rysuje Tester
+                MuckCount++;
+            }
             return;
         }
 

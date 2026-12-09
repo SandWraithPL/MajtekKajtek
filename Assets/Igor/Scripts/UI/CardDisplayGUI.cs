@@ -16,7 +16,17 @@ public static class CardDisplayGUI
     private const float CardRevealDuration = 0.22f;
     private const float CardFlightDuration = 0.36f;
     private const float CardFlipDuration = 0.26f;
+    public const float CardReturnDuration = 0.5f;
+    public const float ShuffleDuration = 1.5f;
+
     private static readonly Dictionary<Card, CardVisualState> cardStates = new Dictionary<Card, CardVisualState>();
+
+    // Ostatni prostokąt na stole w którym rysowaliśmy każdą kartę - animacje lotu startują właśnie z niego
+    private static readonly Dictionary<Card, Rect> lastCardRects = new Dictionary<Card, Rect>();
+
+    // Karty które właśnie lecą do talii albo na kupkę muck (loty zawsze naraz, z własnych pozycji)
+    private sealed class ReturnState { public Rect fromRect, toRect; public float startedAt; }
+    private static readonly Dictionary<Card, ReturnState> returningCards = new Dictionary<Card, ReturnState>();
 
     private static int activeDragGroup = -1, activeDragStartIndex = -1, lastDragIndex = -1;
     private static bool activeDragMoved;
@@ -48,6 +58,7 @@ public static class CardDisplayGUI
 
         CardVisualState state = GetVisualState(card, faceDown, dealFromRect);
         float now = Time.unscaledTime;
+        lastCardRects[card] = cardRect;
         float dt = Mathf.Clamp(now - state.lastRepaintAt, 0f, 0.1f);
         state.lastRepaintAt = now;
 
@@ -136,9 +147,67 @@ public static class CardDisplayGUI
         {
             var stale = new List<Card>();
             foreach (var entry in cardStates) if (now - entry.Value.lastSeenAt > 2f) stale.Add(entry.Key);
-            foreach (var c in stale) cardStates.Remove(c);
+            foreach (var c in stale) { cardStates.Remove(c); lastCardRects.Remove(c); }
         }
         return state;
+    }
+
+    // Ustawia pozycję z której karta ma odlecieć - np. dla kart na kupce muck, które nie mają własnego miejsca
+    public static void SetCardHomeRect(Card card, Rect rect)
+    {
+        if (card != null) lastCardRects[card] = rect;
+    }
+
+    // Rejestruje lot kart do wskazanego miejsca (powrót do talii albo odrzucenie na kupkę muck).
+    // Wszystkie lecą naraz, a każda startuje z miejsca na stole gdzie ostatnio leżała.
+    public static void RegisterCardFlight(System.Collections.Generic.IEnumerable<Card> cards, Rect toRect, Rect fallbackFromRect)
+    {
+        float now = Time.unscaledTime;
+        foreach (var card in cards)
+        {
+            if (card == null) continue;
+            Rect from = lastCardRects.TryGetValue(card, out Rect r) && r.width > 1f ? r : fallbackFromRect;
+            returningCards[card] = new ReturnState { fromRect = from, toRect = toRect, startedAt = now };
+        }
+    }
+
+    // Zwraca true dopóki trwa animacja powrotu kart - Tester czeka zanim ruszy tasowanie
+    public static bool AreCardsReturning()
+    {
+        if (returningCards.Count == 0) return false;
+        float now = Time.unscaledTime;
+        foreach (var rs in returningCards.Values)
+            if (now - rs.startedAt < CardReturnDuration) return true;
+        returningCards.Clear();
+        return false;
+    }
+
+    // Rysuje wszystkie karty w locie (wywołaj raz na klatkę w OnGUI, po stole a przed talią i kupką muck)
+    public static void DrawReturningCards(CardArt art)
+    {
+        if (returningCards.Count == 0 || Event.current.type != EventType.Repaint) return;
+        float now = Time.unscaledTime;
+        var done = new System.Collections.Generic.List<Card>();
+        foreach (var kv in returningCards)
+        {
+            float t = Mathf.Clamp01((now - kv.Value.startedAt) / CardReturnDuration);
+            if (t >= 1f) { done.Add(kv.Key); continue; }
+            float smooth = Mathf.SmoothStep(0f, 1f, t);
+            // Lot łukiem do talii - na początku pełny rozmiar, pod koniec kurczy się do rozmiaru talii
+            float w = Mathf.Lerp(kv.Value.fromRect.width, kv.Value.toRect.width, smooth);
+            float h = Mathf.Lerp(kv.Value.fromRect.height, kv.Value.toRect.height, smooth);
+            float cx = Mathf.Lerp(kv.Value.fromRect.center.x, kv.Value.toRect.center.x, smooth);
+            float cy = Mathf.Lerp(kv.Value.fromRect.center.y, kv.Value.toRect.center.y, smooth)
+                       - Mathf.Sin(t * Mathf.PI) * 14f;
+            float alpha = t > 0.75f ? 1f - (t - 0.75f) / 0.25f : 1f;
+            Color prev = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, alpha);
+            Rect r = new Rect(cx - w * 0.5f, cy - h * 0.5f, w, h);
+            DrawBackBody(r, art);
+            DrawBorder(r, new Color(0.75f, 0.70f, 0.60f, 0.65f * alpha), 1.2f);
+            GUI.color = prev;
+        }
+        foreach (var c in done) returningCards.Remove(c);
     }
 
     // Rysuje stos odwróconych kart (talię na stole); jak interactive=true to można w nią kliknąć
@@ -347,6 +416,72 @@ public static class CardDisplayGUI
         GUI.DrawTexture(new Rect(rect.xMax - thickness, rect.y, thickness, rect.height), Texture2D.whiteTexture);
         GUI.color = prev;
     }
+
+    // Prostokąt środka wachlarzyka muck obok talii - wspólny dla rysowania kupki i animacji lotu odrzuconych kart
+    public static Rect MuckRect(Rect deckRect)
+    {
+        float w = deckRect.width, h = deckRect.height;
+        return new Rect(deckRect.x - w * 1.4f, deckRect.center.y - h * 0.5f, w, h);
+    }
+
+    // Wachlarzyk odrzuconych kart (muck) obok talii - zakryte, lekko obrócone względem siebie
+    public static void DrawMuckPile(Rect deckRect, int cardCount, CardArt art)
+    {
+        if (cardCount <= 0 || Event.current.type != EventType.Repaint) return;
+
+        int drawn = System.Math.Min(cardCount, 8); // rysujemy max 8 kart żeby wachlarz nie był za szeroki
+        float spread = System.Math.Min(drawn - 1, 7) * 6f; // całkowity kąt rozrzutu w stopniach
+        float cardW = deckRect.width, cardH = deckRect.height;
+
+        // Kupka leży po lewej stronie talii
+        Rect mid = MuckRect(deckRect);
+        float cx = mid.x;
+        float cy = mid.center.y;
+
+        for (int i = 0; i < drawn; i++)
+        {
+            float angle = drawn == 1 ? 0f : Mathf.Lerp(-spread * 0.5f, spread * 0.5f, (float)i / (drawn - 1));
+            Matrix4x4 prev = GUI.matrix;
+            GUIUtility.RotateAroundPivot(angle, new Vector2(cx + cardW * 0.5f, cy + cardH * 0.5f));
+            Rect r = new Rect(cx, cy - cardH * 0.5f, cardW, cardH);
+            DrawBackBody(r, art);
+            DrawBorder(r, new Color(0.55f, 0.50f, 0.44f, 0.55f), 1.2f);
+            GUI.matrix = prev;
+        }
+    }
+
+    // Animacja tasowania po powrocie kart - karty migają w talii (progress 0..1 przez ShuffleDuration sekund)
+    public static void DrawShuffleAnimation(Rect deckRect, CardArt art, float progress)
+    {
+        if (Event.current.type != EventType.Repaint || progress <= 0f) return;
+
+        // 6 kart "podskakuje" z talii i wraca, jedna po drugiej, przez cały czas animacji
+        const int flyCount = 6;
+        float cardW = deckRect.width * 0.92f, cardH = cardW * 1.42f;
+
+        for (int i = 0; i < flyCount; i++)
+        {
+            float cardStart = (float)i / flyCount;
+            float cardEnd = cardStart + 2f / flyCount;
+            float t = Mathf.Clamp01((progress - cardStart) / (cardEnd - cardStart));
+            if (t <= 0f || t >= 1f) continue;
+
+            // Karta wyskakuje w górę i wraca do talii łukiem
+            float arc = Mathf.Sin(t * Mathf.PI);
+            float offsetX = Mathf.Sin(t * Mathf.PI * 2f + i) * deckRect.width * 0.6f;
+            float offsetY = -arc * deckRect.height * 1.8f;
+            float alpha = arc > 0.08f ? 1f : arc / 0.08f;
+
+            float cx = deckRect.center.x + offsetX;
+            float cy = deckRect.center.y + offsetY;
+            Color prev = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, alpha);
+            Rect r = new Rect(cx - cardW * 0.5f, cy - cardH * 0.5f, cardW, cardH);
+            DrawBackBody(r, art);
+            DrawBorder(r, new Color(0.82f, 0.74f, 0.58f, 0.72f * alpha), 1.4f);
+            GUI.color = prev;
+        }
+    }
 }
 
 // Stonowana paleta pasująca do drewnianej kajuty pirackiej
@@ -363,6 +498,10 @@ public static class CasinoPalette
 // Wspólne elementy interfejsu dla wszystkich 3 gier (przyciski, ramki miejsc, paski, wskaźnik faz)
 public static class CasinoVisualsGUI
 {
+    // Jeden wspólny skaler dla wszystkich elementów UI - przyciski, fonty i odstępy rosną/maleją razem z ekranem.
+    // Na dolnym progu trzymamy 0.9, bo na Steam Decku (800p) mniejsze wartości robiły przyciski i napisy za małe.
+    public static float UiScale => Mathf.Clamp(Screen.height / 1080f, 0.9f, 1.5f);
+
     private sealed class SeatAnimState { public float activeWeight, dimWeight, winWeight, negWeight, lastRepaintAt; }
     private sealed class ActionAnimState { public float enabledWeight, hoverWeight, lastRepaintAt; }
 
@@ -376,10 +515,10 @@ public static class CasinoVisualsGUI
     private static void EnsureStyles()
     {
         if (pillStyle != null) return;
-        pillStyle = MakeStyle(TextAnchor.MiddleCenter, FontStyle.Bold, 12);
-        nameStyle = MakeStyle(TextAnchor.MiddleLeft, FontStyle.Bold, 14);
-        actionLabelStyle = MakeStyle(TextAnchor.MiddleCenter, FontStyle.Bold, 14);
-        keyHintStyle = MakeStyle(TextAnchor.LowerRight, FontStyle.Normal, 10);
+        pillStyle = MakeStyle(TextAnchor.MiddleCenter, FontStyle.Bold, 13);
+        nameStyle = MakeStyle(TextAnchor.MiddleLeft, FontStyle.Bold, 15);
+        actionLabelStyle = MakeStyle(TextAnchor.MiddleCenter, FontStyle.Bold, 15);
+        keyHintStyle = MakeStyle(TextAnchor.LowerRight, FontStyle.Normal, 11);
     }
 
     public static bool DrawActionSlot(object key, string label, string keyHint, bool enabled, Color accentColor, float width = 0f, float height = 40f)
@@ -484,7 +623,7 @@ public static class CasinoVisualsGUI
         Color prev = GUI.color;
         GUI.color = bg;
         GUI.DrawTexture(rect, Texture2D.whiteTexture);
-        pillStyle.fontSize = fontSize;
+        pillStyle.fontSize = fontSize + 1; // pigułki mają stałą wysokość, więc tekst dokładamy żeby był czytelny
         pillStyle.normal.textColor = fg;
         GUI.color = Color.white;
         GUI.Label(rect, text, pillStyle);
@@ -564,7 +703,9 @@ public static class CasinoLuckBoostGUI
     {
         bool active = CasinoLuckBoost.IsEnabled;
         string label = $"Luck x{CasinoLuckBoost.ActiveMultiplier:0.##}: {(active ? "ON" : "OFF")}";
-        Rect rect = GUILayoutUtility.GetRect(136f, 30f, GUILayout.Width(136f), GUILayout.Height(30f));
+        float s = CasinoVisualsGUI.UiScale;
+        // Toggle jest szerszy niż wylicza zawartość, żeby napis nie był ucinany
+        Rect rect = GUILayoutUtility.GetRect(170f * s, 30f * s, GUILayout.Width(170f * s), GUILayout.Height(30f * s));
         Color accent = active ? CasinoPalette.Brass : new Color(0.45f, 0.42f, 0.36f);
         bool prev = GUI.enabled;
         GUI.enabled = true;

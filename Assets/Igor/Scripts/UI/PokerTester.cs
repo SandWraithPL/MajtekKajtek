@@ -31,6 +31,12 @@ public class PokerTester : MonoBehaviour
 
     private readonly HashSet<int> selectedForDiscard = new HashSet<int>();
     private float humanActionPauseTimer;
+    private float returnTimer;   // ile czasu zostało animacji powrotu kart (CardReturnDuration)
+    private float shuffleTimer;  // ile czasu zostało animacji tasowania (ShuffleDuration)
+    private bool animQueued;     // czy animacja jest w toku (zablokuj CanStartHand przez grę)
+    private Rect lastDeckRect, lastMuckRect; // pozycje talii i kupki z ostatniej klatki rysowania
+    private int muckSeen;        // ile kart z muck już obsłużyliśmy animacją lotu
+    private bool pendingStart;   // czy po animacji powrotu+tasiowania ma ruszyć rozdanie nowej ręki
     private int dragGroupId;
     private bool playersInitialized, wasHidden = true;
     private GUIStyle headerStyle;
@@ -71,6 +77,36 @@ public class PokerTester : MonoBehaviour
         if (selector != null && selector.showSelection) { wasHidden = true; return; }
         if (wasHidden) { wasHidden = false; selectedForDiscard.Clear(); }
 
+        // Nowo odrzucone karty (swoje i botów) od razu lecą na kupkę muck
+        if (lastDeckRect.width > 1f && game.muckCards.Count > muckSeen)
+        {
+            var fresh = game.muckCards.GetRange(muckSeen, game.muckCards.Count - muckSeen);
+            muckSeen = game.muckCards.Count;
+            Rect muckRect = CardDisplayGUI.MuckRect(lastDeckRect);
+            foreach (var card in fresh) CardDisplayGUI.SetCardHomeRect(card, muckRect);
+            CardDisplayGUI.RegisterCardFlight(fresh, muckRect, lastDeckRect);
+        }
+
+        // Faza 1 - karty lecą do talii
+        if (returnTimer > 0f)
+        {
+            returnTimer = Mathf.Max(0f, returnTimer - Time.deltaTime);
+            if (returnTimer <= 0f) shuffleTimer = CardDisplayGUI.ShuffleDuration;
+            return; // nie tykamy shuffleTimer dopóki trwa powrót
+        }
+
+        // Faza 2 - tasowanie, a po nim właściwe rozdanie nowej ręki
+        if (shuffleTimer > 0f)
+        {
+            shuffleTimer = Mathf.Max(0f, shuffleTimer - Time.deltaTime);
+            game.ShuffleProgress = 1f - shuffleTimer / CardDisplayGUI.ShuffleDuration;
+            if (shuffleTimer <= 0f)
+            {
+                game.ShuffleProgress = 0f;
+                if (pendingStart) { pendingStart = false; DealNewHand(); }
+            }
+        }
+
         game.Tick(Time.deltaTime);
         ReadKeys();
     }
@@ -78,41 +114,51 @@ public class PokerTester : MonoBehaviour
     void OnGUI()
     {
         if (selector != null && selector.showSelection) return;
+
+        // Wspólny skaler UI - ten sam dla wszystkich gier kasynowych
+        float s = CasinoVisualsGUI.UiScale;
+
         if (headerStyle == null)
         {
-            headerStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            headerStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             headerStyle.normal.textColor = CasinoPalette.Parchment;
         }
+        headerStyle.fontSize = Mathf.RoundToInt(18f * s);
 
-        float panelW = Mathf.Max(1f, Screen.width - 24f);
-        float panelH = Mathf.Max(1f, Screen.height - 26f);
-        GUILayout.BeginArea(new Rect(12f, 14f, panelW, panelH));
+        float margin = Mathf.Round(12f * s);
+        float topH = Mathf.Round(32f * s);
+        float botH = Mathf.Round(42f * s);
+        float panelW = Mathf.Max(1f, Screen.width - margin * 2f);
+        float panelH = Mathf.Max(1f, Screen.height - margin * 2f);
+        float tableH = Mathf.Max(200f, panelH - topH - botH - Mathf.Round(16f * s));
 
-        DrawTopBar();
-        GUILayout.Space(6f);
-        DrawPokerTable(panelW, Mathf.Max(260f, panelH - 96f));
-        GUILayout.Space(8f);
-        DrawBottomActionBar();
+        GUILayout.BeginArea(new Rect(margin, margin, panelW, panelH));
+
+        DrawTopBar(s);
+        GUILayout.Space(Mathf.Round(6f * s));
+        DrawPokerTable(panelW, tableH, s);
+        GUILayout.Space(Mathf.Round(8f * s));
+        DrawBottomActionBar(s);
 
         GUILayout.EndArea();
     }
 
-    private void DrawTopBar()
+    private void DrawTopBar(float s)
     {
-        GUILayout.BeginHorizontal(GUILayout.Height(32f));
-        if (CanExit && CasinoVisualsGUI.DrawActionSlot("pk_exit", "←", null, game.CanStartHand, CasinoPalette.Brass, 44f, 30f))
+        GUILayout.BeginHorizontal(GUILayout.Height(Mathf.Round(32f * s)));
+        if (CanExit && CasinoVisualsGUI.DrawActionSlot("pk_exit", "←", null, game.CanStartHand, CasinoPalette.Brass, Mathf.Round(44f * s), Mathf.Round(30f * s)))
             ExitGame();
 
         GUILayout.FlexibleSpace();
         string info = game.pot > 0 ? $"Pula: {game.pot}$   Stawka: {game.currentBet}$" : $"Stawka: {game.bigBlind}$";
-        GUILayout.Label(info, headerStyle, GUILayout.Height(30f));
+        GUILayout.Label(info, headerStyle, GUILayout.Height(Mathf.Round(30f * s)));
         GUILayout.FlexibleSpace();
 
         if (showTemporaryLuckToggle) CasinoLuckBoostGUI.DrawToggleInline();
         GUILayout.EndHorizontal();
     }
 
-    private void DrawPokerTable(float panelW, float tableH)
+    private void DrawPokerTable(float panelW, float tableH, float s)
     {
         Rect table = GUILayoutUtility.GetRect(panelW, tableH, GUILayout.ExpandWidth(true), GUILayout.Height(tableH));
         CardDisplayGUI.DrawTableBackground(table);
@@ -120,6 +166,11 @@ public class PokerTester : MonoBehaviour
         // Talia na górnym środku stołu między AI (jak ją klikniesz, rozdaje albo wymienia wybrane karty)
         float deckW = Mathf.Clamp(table.width * 0.068f, 30f, 46f), deckH = deckW * 1.42f;
         Rect deckRect = new Rect(table.center.x - deckW * 0.5f, table.y + table.height * 0.24f - deckH * 0.5f, deckW, deckH);
+        lastDeckRect = deckRect;
+        lastMuckRect = CardDisplayGUI.MuckRect(deckRect);
+
+        // Karty powracające do talii rysujemy po stole a przed talią, żeby leciały "na" nią
+        CardDisplayGUI.DrawReturningCards(cardArt);
 
         bool canDeal = game.CanStartHand && game.players.Count(p => p.chips > 0) >= 2;
         bool canDraw = game.WaitingForDiscard(human) && selectedForDiscard.Count > 0;
@@ -129,11 +180,19 @@ public class PokerTester : MonoBehaviour
             else if (canDraw) ApplyHumanDiscard();
         }
 
+        // Wachlarzyk odrzuconych kart obok talii (animacja tasowania zakrywa go gdy wraca)
+        CardDisplayGUI.DrawMuckPile(deckRect, HideTableCards ? 0 : game.MuckCount, cardArt);
+        if (game.ShuffleProgress > 0f)
+            CardDisplayGUI.DrawShuffleAnimation(deckRect, cardArt, game.ShuffleProgress);
+
         DrawPokerSeat(new Rect(table.x + table.width * 0.025f, table.y + table.height * 0.04f, table.width * 0.405f, table.height * 0.41f), ai1, deckRect);
         DrawPokerSeat(new Rect(table.x + table.width * 0.57f, table.y + table.height * 0.04f, table.width * 0.405f, table.height * 0.41f), ai2, deckRect);
         DrawTableCenter(new Rect(table.x + table.width * 0.20f, table.y + table.height * 0.465f, table.width * 0.60f, table.height * 0.085f));
         DrawPokerSeat(new Rect(table.x + table.width * 0.17f, table.y + table.height * 0.56f, table.width * 0.66f, table.height * 0.40f), human, deckRect);
     }
+
+    // Po powrocie kart do talii i tasowaniu stare karty znikają ze stołu aż do nowej ręki
+    private bool HideTableCards => animQueued && game.phase == PokerPhase.Finished;
 
     private void DrawTableCenter(Rect centerRect)
     {
@@ -178,7 +237,7 @@ public class PokerTester : MonoBehaviour
             player.name + role, nameColor, $"{player.chips}$", new Color(0.75f, 0.95f, 0.78f));
 
         DrawSeatStatusPill(seatRect, player, isWin);
-        if (player.hand.Count == 0) return;
+        if (player.hand.Count == 0 || HideTableCards) return;
 
         bool canSelect = isHuman && humanActionPauseTimer <= 0f && game.WaitingForDiscard(human);
         bool faceDown = !isHuman && game.phase != PokerPhase.Showdown && game.phase != PokerPhase.Finished;
@@ -262,7 +321,7 @@ public class PokerTester : MonoBehaviour
         };
     }
 
-    private void DrawBottomActionBar()
+    private void DrawBottomActionBar(float s)
     {
         bool canAct = humanActionPauseTimer <= 0f;
         bool bettingTurn = !game.IsTransitionPending && game.ActivePlayer is HumanPokerPlayer
@@ -270,14 +329,15 @@ public class PokerTester : MonoBehaviour
         int toCall = Mathf.Max(0, game.currentBet - human.currentBet);
         int actualCall = Mathf.Min(toCall, human.chips);
 
-        GUILayout.BeginHorizontal(GUILayout.Height(42f));
+        float slotH = Mathf.Round(40f * s);
+        GUILayout.BeginHorizontal(GUILayout.Height(Mathf.Round(42f * s)));
 
-        if (CasinoVisualsGUI.DrawActionSlot("pk_fold", "Pas", "F", canAct && bettingTurn, CasinoPalette.Crimson, 0f, 40f))
+        if (CasinoVisualsGUI.DrawActionSlot("pk_fold", "Pas", "F", canAct && bettingTurn, CasinoPalette.Crimson, 0f, slotH))
             ApplyHumanAction(-1, toCall);
 
         string callLabel = bettingTurn && toCall > 0
             ? (actualCall == human.chips ? $"Va Banque {actualCall}$" : $"Wyrównaj {actualCall}$") : "Czekam (0$)";
-        if (CasinoVisualsGUI.DrawActionSlot("pk_call", callLabel, "C", canAct && bettingTurn, CasinoPalette.SageGreen, 0f, 40f))
+        if (CasinoVisualsGUI.DrawActionSlot("pk_call", callLabel, "C", canAct && bettingTurn, CasinoPalette.SageGreen, 0f, slotH))
             ApplyHumanAction(toCall, toCall);
 
         bool canRaise = bettingTurn && game.CanPlayerRaise(human);
@@ -286,29 +346,57 @@ public class PokerTester : MonoBehaviour
         string raiseLabel = !bettingTurn ? "Podbij"
             : raiseTo == maxBet ? $"Va Banque {raiseTo}$"
             : game.currentBet == 0 ? $"Postaw {raiseTo}$" : $"Podbij {raiseTo}$";
-        if (CasinoVisualsGUI.DrawActionSlot("pk_raise", raiseLabel, "R", canAct && canRaise, CasinoPalette.Brass, 0f, 40f))
+        if (CasinoVisualsGUI.DrawActionSlot("pk_raise", raiseLabel, "R", canAct && canRaise, CasinoPalette.Brass, 0f, slotH))
             ApplyHumanAction(raiseTo, toCall);
 
         if (game.CanStartHand)
         {
             bool canStart = game.players.Count(p => p.chips > 0) >= 2;
             if (CasinoVisualsGUI.DrawActionSlot("pk_draw_start", game.phase == PokerPhase.Finished ? "Nowa ręka" : "Rozdaj",
-                "Spacja", canAct && canStart, CasinoPalette.SageGreen, 0f, 40f))
+                "Spacja", canAct && canStart, CasinoPalette.SageGreen, 0f, slotH))
                 StartNewHand();
         }
         else
         {
             string drawLabel = selectedForDiscard.Count == 0 ? "✓ Bez wymiany" : $"↻ Wymień ({selectedForDiscard.Count}/4)";
-            if (CasinoVisualsGUI.DrawActionSlot("pk_draw_start", drawLabel, "D", canAct && game.WaitingForDiscard(human), CasinoPalette.SeaTeal, 0f, 40f))
+            if (CasinoVisualsGUI.DrawActionSlot("pk_draw_start", drawLabel, "D", canAct && game.WaitingForDiscard(human), CasinoPalette.SeaTeal, 0f, slotH))
                 ApplyHumanDiscard();
         }
 
         GUILayout.EndHorizontal();
     }
 
+    // Klik gracza w "Nowa ręka"/talię: jak na stole leżą karty to najpierw lecą do talii i tasujemy,
+    // a prawdziwe rozdanie startuje dopiero po animacji (patrz DealNewHand w Update)
     private void StartNewHand()
     {
+        if (!game.CanStartHand || animQueued) return;
         selectedForDiscard.Clear();
+
+        if (game.phase == PokerPhase.Finished)
+        {
+            animQueued = true;
+            pendingStart = true;
+            var allCards = new System.Collections.Generic.List<Card>();
+            foreach (var p in game.players) allCards.AddRange(p.hand);
+            allCards.AddRange(game.muckCards); // kupka muck też wraca do talii
+            Rect deckRect = lastDeckRect.width > 1f ? lastDeckRect
+                : new Rect(Screen.width * 0.5f - 23f, Screen.height * 0.24f - 33f, 46f, 65f);
+            Rect fallback = lastMuckRect.width > 1f ? lastMuckRect : deckRect;
+            // Każda karta leci z miejsca na stole gdzie leżała - pozycje zapamiętuje CardDisplayGUI
+            CardDisplayGUI.RegisterCardFlight(allCards, deckRect, fallback);
+            returnTimer = CardDisplayGUI.CardReturnDuration;
+            game.ShuffleProgress = 0.001f;
+            return;
+        }
+
+        DealNewHand();
+    }
+
+    private void DealNewHand()
+    {
+        muckSeen = 0;
+        animQueued = false;
         game.StartNewHand();
         humanActionPauseTimer = CasinoGameTiming.ActionPause;
     }

@@ -30,6 +30,11 @@ public class BlackjackTester : MonoBehaviour
     private int pendingBet = 10;
     private bool settled;
     private float playerActionPauseTimer;
+    private float returnTimer;   // ile czasu zostało animacji powrotu kart (CardReturnDuration)
+    private float shuffleTimer;  // ile czasu zostało animacji tasowania (ShuffleDuration)
+    private bool animQueued;     // czy animacja jest w toku (zablokuj CanStartRound przez grę)
+    private Rect lastDeckRect;   // pozycja talii z ostatniej klatki rysowania
+    private bool pendingStart;   // czy po animacji powrotu+tasiowania ma ruszyć nowa runda
     private GUIStyle headerStyle;
 
     public void OpenGame() => enabled = true;
@@ -70,46 +75,76 @@ public class BlackjackTester : MonoBehaviour
             foreach (var hand in human.hands) wallet.Win(Returned(hand));
         }
 
+        // Faza 1 - karty lecą do talii
+        if (returnTimer > 0f)
+        {
+            returnTimer = Mathf.Max(0f, returnTimer - Time.deltaTime);
+            if (returnTimer <= 0f) shuffleTimer = CardDisplayGUI.ShuffleDuration;
+            return; // nie tykamy shuffleTimer dopóki trwa powrót
+        }
+
+        // Faza 2 - tasowanie, a po nim właściwa nowa runda
+        if (shuffleTimer > 0f)
+        {
+            shuffleTimer = Mathf.Max(0f, shuffleTimer - Time.deltaTime);
+            game.ShuffleProgress = 1f - shuffleTimer / CardDisplayGUI.ShuffleDuration;
+            if (shuffleTimer <= 0f)
+            {
+                game.ShuffleProgress = 0f;
+                if (pendingStart) { pendingStart = false; DealRound(); }
+            }
+        }
+
         ReadKeys();
     }
 
     void OnGUI()
     {
         if (selector != null && selector.showSelection) return;
+
+        // Wspólny skaler UI - ten sam dla wszystkich gier kasynowych
+        float s = CasinoVisualsGUI.UiScale;
+
         if (headerStyle == null)
         {
-            headerStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            headerStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             headerStyle.normal.textColor = CasinoPalette.Parchment;
         }
+        headerStyle.fontSize = Mathf.RoundToInt(18f * s);
 
-        float panelW = Mathf.Max(1f, Screen.width - 24f);
-        float panelH = Mathf.Max(1f, Screen.height - 26f);
-        GUILayout.BeginArea(new Rect(12f, 14f, panelW, panelH));
+        float margin = Mathf.Round(12f * s);
+        float topH = Mathf.Round(32f * s);
+        float botH = Mathf.Round(42f * s);
+        float panelW = Mathf.Max(1f, Screen.width - margin * 2f);
+        float panelH = Mathf.Max(1f, Screen.height - margin * 2f);
+        float tableH = Mathf.Max(200f, panelH - topH - botH - Mathf.Round(16f * s));
 
-        DrawTopBar();
-        GUILayout.Space(6f);
-        DrawBlackjackTable(panelW, Mathf.Max(260f, panelH - 96f));
-        GUILayout.Space(8f);
-        DrawBottomActionBar();
+        GUILayout.BeginArea(new Rect(margin, margin, panelW, panelH));
+
+        DrawTopBar(s);
+        GUILayout.Space(Mathf.Round(6f * s));
+        DrawBlackjackTable(panelW, tableH, s);
+        GUILayout.Space(Mathf.Round(8f * s));
+        DrawBottomActionBar(s);
 
         GUILayout.EndArea();
     }
 
-    private void DrawTopBar()
+    private void DrawTopBar(float s)
     {
-        GUILayout.BeginHorizontal(GUILayout.Height(32f));
-        if (CanExit && CasinoVisualsGUI.DrawActionSlot("bj_exit", "←", null, game.CanStartRound, CasinoPalette.Brass, 44f, 30f))
+        GUILayout.BeginHorizontal(GUILayout.Height(Mathf.Round(32f * s)));
+        if (CanExit && CasinoVisualsGUI.DrawActionSlot("bj_exit", "←", null, game.CanStartRound, CasinoPalette.Brass, Mathf.Round(44f * s), Mathf.Round(30f * s)))
             ExitGame();
 
         GUILayout.FlexibleSpace();
-        GUILayout.Label($"Portfel: {wallet.Money}$", headerStyle, GUILayout.Height(30f));
+        GUILayout.Label($"Portfel: {wallet.Money}$", headerStyle, GUILayout.Height(Mathf.Round(30f * s)));
         GUILayout.FlexibleSpace();
 
         if (showTemporaryLuckToggle) CasinoLuckBoostGUI.DrawToggleInline();
         GUILayout.EndHorizontal();
     }
 
-    private void DrawBlackjackTable(float panelW, float tableH)
+    private void DrawBlackjackTable(float panelW, float tableH, float s)
     {
         Rect table = GUILayoutUtility.GetRect(panelW, tableH, GUILayout.ExpandWidth(true), GUILayout.Height(tableH));
         CardDisplayGUI.DrawTableBackground(table);
@@ -117,7 +152,11 @@ public class BlackjackTester : MonoBehaviour
         // Talia obok krupiera - jak jest aktywna, to kliknięcie rozdaje nową rundę lub dobiera kartę
         float deckW = Mathf.Clamp(table.width * 0.068f, 32f, 48f), deckH = deckW * 1.42f;
         Rect deckRect = new Rect(table.x + table.width * 0.76f, table.y + table.height * 0.185f - deckH * 0.5f, deckW, deckH);
+        lastDeckRect = deckRect;
         ClampBetToWallet();
+
+        // Karty powracające do talii rysujemy po stole a przed talią, żeby leciały "na" nią
+        CardDisplayGUI.DrawReturningCards(cardArt);
 
         bool canDeal = game.CanStartRound && wallet.Money >= pendingBet && pendingBet > 0;
         bool canHit = game.ActivePlayer is HumanPlayer && game.ActiveHand != null;
@@ -127,6 +166,10 @@ public class BlackjackTester : MonoBehaviour
             else if (canHit) { game.Hit(human, game.ActiveHand); playerActionPauseTimer = actionDelay; }
         }
 
+        // Animacja tasowania przed nową rundą
+        if (game.ShuffleProgress > 0f)
+            CardDisplayGUI.DrawShuffleAnimation(deckRect, cardArt, game.ShuffleProgress);
+
         DrawDealerSeat(new Rect(table.x + table.width * 0.22f, table.y + table.height * 0.035f, table.width * 0.48f, table.height * 0.30f), deckRect);
 
         BlackjackPlayer[] seats = { careful, human, risky };
@@ -135,6 +178,9 @@ public class BlackjackTester : MonoBehaviour
         for (int i = 0; i < seats.Length; i++)
             DrawPlayerSeat(new Rect(table.x + gap + i * (seatW + gap), table.y + table.height * 0.365f, seatW, table.height * 0.60f), seats[i], deckRect);
     }
+
+    // Po powrocie kart do talii i tasowaniu stare karty znikają ze stołu aż do nowej rundy
+    private bool HideTableCards => animQueued && game.phase == GamePhase.Finished;
 
     private void DrawDealerSeat(Rect seatRect, Rect deckRect)
     {
@@ -153,7 +199,7 @@ public class BlackjackTester : MonoBehaviour
             "KRUPIER", active ? new Color(1f, 0.90f, 0.45f) : CasinoPalette.Parchment,
             score, neg ? new Color(1f, 0.55f, 0.55f) : new Color(0.85f, 0.95f, 0.85f));
 
-        if (game.dealerHand.Count == 0) return;
+        if (game.dealerHand.Count == 0 || HideTableCards) return;
 
         float availH = seatRect.height - 34f;
         float cardW = Mathf.Clamp(Mathf.Min((seatRect.width - 24f) / Mathf.Max(2, game.dealerHand.Count) - 3f, availH / 1.42f), 24f, 54f);
@@ -186,7 +232,7 @@ public class BlackjackTester : MonoBehaviour
             player.name, isActive ? (isHuman ? new Color(0.55f, 1f, 0.65f) : new Color(1f, 0.90f, 0.45f)) : CasinoPalette.Parchment,
             player.insuranceBet > 0 ? $"🛡 {player.insuranceBet}$" : "", new Color(0.65f, 0.88f, 1f));
 
-        if (player.hands.Count == 0) return;
+        if (player.hands.Count == 0 || HideTableCards) return;
 
         int maxCards = 2;
         foreach (var h in player.hands) maxCards = Mathf.Max(maxCards, h.cards.Count);
@@ -238,7 +284,7 @@ public class BlackjackTester : MonoBehaviour
         CasinoVisualsGUI.DrawPill(rect, score + betTag, hand.bust ? new Color(0.55f, 0.14f, 0.14f, 0.90f) : new Color(0.10f, 0.20f, 0.15f, 0.88f), Color.white, 11);
     }
 
-    private void DrawBottomActionBar()
+    private void DrawBottomActionBar(float s)
     {
         ClampBetToWallet();
         bool canAct = playerActionPauseTimer <= 0f;
@@ -247,49 +293,50 @@ public class BlackjackTester : MonoBehaviour
         var activeHand = game.ActiveHand;
         bool humanTurn = !waitIns && game.ActivePlayer is HumanPlayer && activeHand != null;
 
-        GUILayout.BeginHorizontal(GUILayout.Height(42f));
+        float slotH = Mathf.Round(40f * s);
+        GUILayout.BeginHorizontal(GUILayout.Height(Mathf.Round(42f * s)));
 
-        if (CasinoVisualsGUI.DrawActionSlot("bj_bet_minus", "−", null, canBet && pendingBet > 10, CasinoPalette.Brass, 38f, 40f))
+        if (CasinoVisualsGUI.DrawActionSlot("bj_bet_minus", "-", null, canBet && pendingBet > 10, CasinoPalette.Brass, Mathf.Round(38f * s), slotH))
             pendingBet = Mathf.Max(10, pendingBet - 10);
-        GUILayout.Label($"{pendingBet}$", headerStyle, GUILayout.Width(52f), GUILayout.Height(40f));
-        if (CasinoVisualsGUI.DrawActionSlot("bj_bet_plus", "+", null, canBet && pendingBet + 10 <= wallet.Money, CasinoPalette.Brass, 38f, 40f))
+        GUILayout.Label($"{pendingBet}$", headerStyle, GUILayout.Width(Mathf.Round(52f * s)), GUILayout.Height(slotH));
+        if (CasinoVisualsGUI.DrawActionSlot("bj_bet_plus", "+", null, canBet && pendingBet + 10 <= wallet.Money, CasinoPalette.Brass, Mathf.Round(38f * s), slotH))
             pendingBet += 10;
 
-        GUILayout.Space(6f);
+        GUILayout.Space(Mathf.Round(6f * s));
 
         if (waitIns)
         {
             int cost = human.hands.Count > 0 ? human.hands[0].bet / 2 : 0;
-            if (CasinoVisualsGUI.DrawActionSlot("bj_primary", $"🛡 Ubezpiecz {cost}$", "A", canAct && wallet.Money >= cost, CasinoPalette.Brass, 0f, 40f))
+            if (CasinoVisualsGUI.DrawActionSlot("bj_primary", $"🛡 Ubezpiecz {cost}$", "A", canAct && wallet.Money >= cost, CasinoPalette.Brass, 0f, slotH))
                 TryInsurance(true, cost);
-            if (CasinoVisualsGUI.DrawActionSlot("bj_stand", "Pomiń", "S", canAct, CasinoPalette.Brass, 0f, 40f))
+            if (CasinoVisualsGUI.DrawActionSlot("bj_stand", "Pomiń", "S", canAct, CasinoPalette.Brass, 0f, slotH))
                 TryInsurance(false, cost);
-            CasinoVisualsGUI.DrawActionSlot("bj_double", "Podwój", "D", false, CasinoPalette.Brass, 0f, 40f);
-            CasinoVisualsGUI.DrawActionSlot("bj_split", "Rozdziel", "F", false, CasinoPalette.Brass, 0f, 40f);
+            CasinoVisualsGUI.DrawActionSlot("bj_double", "Podwój", "D", false, CasinoPalette.Brass, 0f, slotH);
+            CasinoVisualsGUI.DrawActionSlot("bj_split", "Rozdziel", "F", false, CasinoPalette.Brass, 0f, slotH);
         }
         else
         {
             bool canStart = game.CanStartRound && wallet.Money >= pendingBet && pendingBet > 0;
             string primaryLabel = game.CanStartRound ? (game.phase == GamePhase.Finished ? "Nowa runda" : "Rozdaj") : "Dobierz";
             if (CasinoVisualsGUI.DrawActionSlot("bj_primary", primaryLabel, game.CanStartRound ? "Spacja" : "A",
-                canAct && (game.CanStartRound ? canStart : humanTurn), CasinoPalette.SageGreen, 0f, 40f))
+                canAct && (game.CanStartRound ? canStart : humanTurn), CasinoPalette.SageGreen, 0f, slotH))
             {
                 if (game.CanStartRound) TryStartRound();
                 else if (humanTurn) { game.Hit(human, activeHand); playerActionPauseTimer = actionDelay; }
             }
 
-            if (CasinoVisualsGUI.DrawActionSlot("bj_stand", "Zostań", "S", canAct && humanTurn, CasinoPalette.Brass, 0f, 40f))
+            if (CasinoVisualsGUI.DrawActionSlot("bj_stand", "Zostań", "S", canAct && humanTurn, CasinoPalette.Brass, 0f, slotH))
             {
                 game.Stand(human, activeHand);
                 playerActionPauseTimer = actionDelay;
             }
 
             bool canDouble = humanTurn && activeHand.cards.Count == 2 && !activeHand.doubled && wallet.Money >= activeHand.bet;
-            if (CasinoVisualsGUI.DrawActionSlot("bj_double", "Podwój", "D", canAct && canDouble, CasinoPalette.Brass, 0f, 40f))
+            if (CasinoVisualsGUI.DrawActionSlot("bj_double", "Podwój", "D", canAct && canDouble, CasinoPalette.Brass, 0f, slotH))
                 TryExtraBet(activeHand, true);
 
             bool canSplit = humanTurn && game.CanSplit(human, activeHand) && wallet.Money >= activeHand.bet;
-            if (CasinoVisualsGUI.DrawActionSlot("bj_split", "Rozdziel", "F", canAct && canSplit, CasinoPalette.Brass, 0f, 40f))
+            if (CasinoVisualsGUI.DrawActionSlot("bj_split", "Rozdziel", "F", canAct && canSplit, CasinoPalette.Brass, 0f, slotH))
                 TryExtraBet(activeHand, false);
         }
 
@@ -302,10 +349,35 @@ public class BlackjackTester : MonoBehaviour
             pendingBet = Mathf.Max(10, (wallet.Money / 10) * 10);
     }
 
+    // Klik gracza w "Nowa runda"/talię: jak na stole leżą karty to najpierw lecą do talii i tasujemy,
+    // a prawdziwa runda startuje dopiero po animacji (patrz DealRound w Update)
     private void TryStartRound()
     {
-        if (!game.CanStartRound || pendingBet <= 0 || !wallet.TryBet(pendingBet)) return;
+        if (!game.CanStartRound || pendingBet <= 0 || wallet.Money < pendingBet || animQueued) return;
+
+        if (game.phase == GamePhase.Finished)
+        {
+            animQueued = true;
+            pendingStart = true;
+            var allCards = new System.Collections.Generic.List<Card>(game.dealerHand);
+            foreach (var p in game.players) foreach (var h in p.hands) allCards.AddRange(h.cards);
+            Rect deckRect = lastDeckRect.width > 1f ? lastDeckRect
+                : new Rect(Screen.width * 0.76f, Screen.height * 0.185f - 40f, 40f, 57f);
+            // Każda karta leci z miejsca na stole gdzie leżała - pozycje zapamiętuje CardDisplayGUI
+            CardDisplayGUI.RegisterCardFlight(allCards, deckRect, deckRect);
+            returnTimer = CardDisplayGUI.CardReturnDuration;
+            game.ShuffleProgress = 0.001f;
+            return;
+        }
+
+        DealRound();
+    }
+
+    private void DealRound()
+    {
+        if (!wallet.TryBet(pendingBet)) return;
         settled = false;
+        animQueued = false;
         game.StartNewRound();
         foreach (var p in game.players) game.PlaceBet(p.hands[0], pendingBet);
         playerActionPauseTimer = actionDelay;

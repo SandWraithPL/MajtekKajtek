@@ -19,13 +19,16 @@ public class BlackjackGame
     public float actionDelay = CasinoGameTiming.ActionPause;
     public float dealDelay = CasinoGameTiming.ActionPause;
 
+    // Postęp animacji tasowania 0..1; >0 blokuje start nowej rundy i jest tykany przez BlackjackTester
+    public float ShuffleProgress { get; set; }
+
     private Deck deck = new Deck(DeckCount);
     private readonly Queue<Action> dealQueue = new Queue<Action>();
     private float actionTimer;
     private int currentPlayerIndex;
     private bool dealerHoleRevealed;
 
-    public bool CanStartRound => phase == GamePhase.Idle || phase == GamePhase.Finished;
+    public bool CanStartRound => (phase == GamePhase.Idle || phase == GamePhase.Finished) && ShuffleProgress <= 0f;
     public bool IsDealerOpen => dealerHoleRevealed || phase == GamePhase.Finished;
     public int DealerTotal => CalculateHand(dealerHand);
 
