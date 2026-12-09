@@ -227,7 +227,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 474bcb49853aa07438625e644c072ee6, type: 3}
-  m_Name: 
+  m_Name: ''
   m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.UniversalAdditionalLightData
   m_UsePipelineSettings: 1
   m_AdditionalLightsShadowResolutionTier: 2
@@ -258,6 +258,7 @@ GameObject:
   - component: {fileID: 1817759633}
   - component: {fileID: 1817759634}
   - component: {fileID: 1817759635}
+  - component: {fileID: 1817759636}
   m_Layer: 0
   m_Name: GameTester
   m_TagString: Untagged
@@ -293,7 +294,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BlackjackTester
   selector: {fileID: 1817759634}
-  actionDelay: 0.5
+  cardArt: {fileID: 0}
+  actionDelay: 1.2
 --- !u!114 &1817759634
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -309,6 +311,7 @@ MonoBehaviour:
   showSelection: 1
   blackjack: {fileID: 1817759633}
   poker: {fileID: 1817759635}
+  diceGame: {fileID: 1817759636}
 --- !u!114 &1817759635
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -321,6 +324,20 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: fd37c3c46cebc99d3ab6c73ae831e7ce, type: 3}
   m_Name: ''
   m_EditorClassIdentifier: Assembly-CSharp::PokerTester
+  selector: {fileID: 1817759634}
+  cardArt: {fileID: 0}
+--- !u!114 &1817759636
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1817759631}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 91d3c7a2e4b84f6a8c1d5e7b0a2f9346, type: 3}
+  m_Name: ''
+  m_EditorClassIdentifier: Assembly-CSharp::DiceGameTester
   selector: {fileID: 1817759634}
 --- !u!1 &2096575510
 GameObject:

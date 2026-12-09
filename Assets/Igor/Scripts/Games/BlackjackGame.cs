@@ -12,6 +12,8 @@ public enum GamePhase
 
 public class BlackjackGame
 {
+    public const int DeckCount = 6;
+
     public List<BlackjackPlayer> players = new List<BlackjackPlayer>();
     public List<Card> dealerHand = new List<Card>();
 
@@ -20,9 +22,10 @@ public class BlackjackGame
     public bool roundFinished;
     public GamePhase phase = GamePhase.Idle;
 
-    public float actionDelay = 0.5f;
+    public float actionDelay = CasinoGameTiming.ActionPause;
+    public float dealDelay = 0.5f;
 
-    private Deck deck = new Deck();
+    private Deck deck = new Deck(DeckCount);
     private readonly Queue<System.Action> dealQueue = new Queue<System.Action>();
     private float actionTimer;
     private int currentPlayerIndex;
@@ -56,7 +59,7 @@ public class BlackjackGame
 
     public void StartNewRound()
     {
-        deck = new Deck();
+        deck = new Deck(DeckCount);
         dealerHand.Clear();
         dealerBust = false;
         dealerHasBlackjack = false;
@@ -112,7 +115,7 @@ public class BlackjackGame
             case GamePhase.Dealing:
                 return "Rozdawanie kart";
             case GamePhase.Insurance:
-                return "Ubezpieczenie — decyzja: " + PendingInsuranceName();
+                return "Ubezpieczenie - decyzja: " + PendingInsuranceName();
             case GamePhase.PlayerTurns:
                 return ActivePlayer == null ? "Tury graczy" : "Tura: " + ActivePlayer.name;
             case GamePhase.DealerTurn:
@@ -154,7 +157,7 @@ public class BlackjackGame
     {
         if (!CanAct(player, hand)) return;
 
-        Card card = deck.Draw();
+        Card card = DrawForPlayer(player, hand);
         hand.cards.Add(card);
         Resolve(hand);
         AfterPlayerAction(player);
@@ -175,7 +178,7 @@ public class BlackjackGame
 
         hand.doubled = true;
         hand.bet *= 2;
-        Card card = deck.Draw();
+        Card card = DrawForPlayer(player, hand);
         hand.cards.Add(card);
         Resolve(hand);
         hand.stand = true;
@@ -207,8 +210,8 @@ public class BlackjackGame
         hand.splitAces = aces;
         other.cards.Add(hand.cards[1]);
         hand.cards.RemoveAt(1);
-        hand.cards.Add(deck.Draw());
-        other.cards.Add(deck.Draw());
+        hand.cards.Add(DrawForPlayer(player, hand));
+        other.cards.Add(DrawForPlayer(player, other));
         player.hands.Add(other);
 
         if (aces)
@@ -291,7 +294,7 @@ public class BlackjackGame
 
     public string GetDealerDisplay()
     {
-        if (dealerHand.Count == 0) return "—";
+        if (dealerHand.Count == 0) return "-";
         if (dealerHand.Count == 1) return dealerHand[0].ToString();
         if (!IsDealerOpen) return dealerHand[0] + "  ??";
         return string.Join("  ", dealerHand) + $"  ({DealerTotal})";
@@ -305,7 +308,7 @@ public class BlackjackGame
     private void StepQueue(float deltaTime)
     {
         actionTimer += deltaTime;
-        if (actionTimer < actionDelay || dealQueue.Count == 0) return;
+        if (actionTimer < dealDelay || dealQueue.Count == 0) return;
         actionTimer = 0f;
         dealQueue.Dequeue().Invoke();
     }
@@ -427,8 +430,43 @@ public class BlackjackGame
     private void DealToPlayer(BlackjackPlayer player)
     {
         if (player.hands.Count == 0) return;
-        Card card = deck.Draw();
+        Card card = DrawForPlayer(player, player.hands[0]);
         player.hands[0].cards.Add(card);
+    }
+
+    private Card DrawForPlayer(BlackjackPlayer player, BlackjackHand hand)
+    {
+        if (!(player is HumanPlayer))
+            return deck.Draw();
+
+        return CasinoLuckBoost.Draw(deck, candidate => IsFavorableDraw(hand, candidate));
+    }
+
+    private bool IsFavorableDraw(BlackjackHand hand, Card candidate)
+    {
+        int candidateValue = BlackjackCardValue(candidate);
+        if (hand.cards.Count == 0)
+            return candidateValue >= 10;
+
+        if (hand.cards.Count == 1)
+        {
+            int firstValue = BlackjackCardValue(hand.cards[0]);
+            if (firstValue == 11) return candidateValue == 10;
+            if (firstValue == 10) return candidateValue == 11;
+            return candidateValue >= 10;
+        }
+
+        var candidateHand = new List<Card>(hand.cards) { candidate };
+        int currentTotal = CalculateHand(hand.cards);
+        int newTotal = CalculateHand(candidateHand);
+        return newTotal <= 21 && newTotal > currentTotal;
+    }
+
+    private int BlackjackCardValue(Card card)
+    {
+        if (card.rank == Rank.Ace) return 11;
+        if (card.rank >= Rank.Jack) return 10;
+        return (int)card.rank;
     }
 
     private void DealToDealer()
@@ -568,6 +606,6 @@ public class BlackjackGame
     {
         foreach (var player in players)
             if (!player.insuranceDecided) return player.name;
-        return "—";
+        return "-";
     }
 }

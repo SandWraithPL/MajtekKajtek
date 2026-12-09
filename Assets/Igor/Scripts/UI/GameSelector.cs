@@ -1,21 +1,25 @@
 using UnityEngine;
 
+// Temporary entry point for the test scene; physical tables can replace it by enabling a game tester directly.
 public class GameSelector : MonoBehaviour
 {
     public bool showSelection = true;
     public BlackjackTester blackjack;
     public PokerTester poker;
+    public DiceGameTester diceGame;
 
     void Awake()
     {
         if (blackjack != null) blackjack.enabled = false;
         if (poker != null) poker.enabled = false;
+        if (diceGame != null) diceGame.enabled = false;
     }
 
     public void ReturnToSelection()
     {
         if (blackjack != null) blackjack.enabled = false;
         if (poker != null) poker.enabled = false;
+        if (diceGame != null) diceGame.enabled = false;
         showSelection = true;
     }
 
@@ -26,10 +30,10 @@ public class GameSelector : MonoBehaviour
         float marginX = Mathf.Min(16f, Screen.width * 0.05f);
         float marginY = Mathf.Min(16f, Screen.height * 0.05f);
         float areaWidth = Mathf.Min(440f, Mathf.Max(1f, Screen.width - marginX * 2f));
-        float areaHeight = Mathf.Min(320f, Mathf.Max(1f, Screen.height - marginY * 2f));
+        float areaHeight = Mathf.Min(400f, Mathf.Max(1f, Screen.height - marginY * 2f));
         float areaLeft = (Screen.width - areaWidth) / 2f;
         float areaTop = (Screen.height - areaHeight) / 2f;
-        float buttonHeight = Mathf.Min(70f, areaHeight * 0.24f);
+        float buttonHeight = Mathf.Min(70f, areaHeight * 0.18f);
 
         var title = new GUIStyle(GUI.skin.label)
         {
@@ -44,6 +48,10 @@ public class GameSelector : MonoBehaviour
             wordWrap = true
         };
 
+        GUILayout.BeginArea(new Rect(0f, 0f, Screen.width, 36f));
+        CasinoLuckBoostGUI.DrawToggle(btn);
+        GUILayout.EndArea();
+
         GUILayout.BeginArea(new Rect(areaLeft, areaTop, areaWidth, areaHeight));
         GUILayout.Label("Wybierz grę", title, GUILayout.ExpandWidth(true), GUILayout.Height(Mathf.Min(40f, areaHeight * 0.15f)));
         GUILayout.Space(Mathf.Min(30f, areaHeight * 0.08f));
@@ -55,6 +63,7 @@ public class GameSelector : MonoBehaviour
             else
             {
                 if (poker != null) poker.enabled = false;
+                if (diceGame != null) diceGame.enabled = false;
                 blackjack.enabled = true;
                 showSelection = false;
             }
@@ -69,8 +78,25 @@ public class GameSelector : MonoBehaviour
             else
             {
                 if (blackjack != null) blackjack.enabled = false;
+                if (diceGame != null) diceGame.enabled = false;
                 poker.StartGame();
                 poker.enabled = true;
+                showSelection = false;
+            }
+        }
+
+        GUILayout.Space(Mathf.Min(20f, areaHeight * 0.05f));
+
+        if (GUILayout.Button("Tysiąc", btn, GUILayout.ExpandWidth(true), GUILayout.Height(buttonHeight)))
+        {
+            if (diceGame == null)
+                Debug.LogError("GameSelector nie ma przypisanego DiceGameTester.", this);
+            else
+            {
+                if (blackjack != null) blackjack.enabled = false;
+                if (poker != null) poker.enabled = false;
+                diceGame.enabled = true;
+                diceGame.StartGame();
                 showSelection = false;
             }
         }

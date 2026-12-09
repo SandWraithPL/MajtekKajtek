@@ -35,7 +35,7 @@ public class HumanPlayer : BlackjackPlayer
 }
 
 // Uproszczona strategia podstawowa: ubezpieczenie prawie nigdy się nie opłaca,
-// na 12–16 zostaje gdy krupier ma słabą kartę, dzieli asy i ósemki.
+// na 12-16 zostaje gdy krupier ma słabą kartę, dzieli asy i ósemki.
 public class StatisticalPlayer : BlackjackPlayer
 {
     public override bool WantsInsurance(BlackjackGame game) => false;
