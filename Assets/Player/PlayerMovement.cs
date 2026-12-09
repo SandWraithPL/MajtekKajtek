@@ -1,50 +1,73 @@
-﻿using UnityEngine;
+﻿
+using UnityEngine;
 
+[RequireComponent(typeof(CharacterController))]
 public class PlayerMovement : MonoBehaviour
 {
-    public bool isHutMovement;
-    public float moveSpeed = 5f;
-    public Rigidbody2D rb;
-    public Animator animator;
-    public SceneInfo sceneInfo;
+    [Header("Movement")]
+    public float speed = 5f;
+    public float jumpForce = 2f;
+    public float gravity = -9.81f;
 
-    Vector2 movement;
+    [Header("Mouse Look")]
+    public float sensitivity = 500f;
+    public Transform playerCamera;
+
+    [Header("Ground Check")]
+    public float groundCheckDistance = 0.15f;
+
+    private CharacterController controller;
+    private Vector3 velocity;
+    private float xRotation = 0f;
+
+    void Start()
+    {
+        controller = GetComponent<CharacterController>();
+
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
+    }
 
     void Update()
     {
-        /*if (sceneInfo.isPlayerCanMove)
+        // Cursor
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
+
+        // Mouse Look
+        float mouseX = Input.GetAxis("Mouse X") * sensitivity * Time.deltaTime;
+        float mouseY = Input.GetAxis("Mouse Y") * sensitivity * Time.deltaTime;
+
+        xRotation -= mouseY;
+        xRotation = Mathf.Clamp(xRotation, -90f, 90f);
+
+        playerCamera.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
+        transform.Rotate(Vector3.up * mouseX);
+
+        // Ground Check
+        bool grounded = controller.isGrounded;
+
+        // WASD
+        float x = Input.GetAxisRaw("Horizontal");
+        float z = Input.GetAxisRaw("Vertical");
+
+        Vector3 move = transform.right * x + transform.forward * z;
+        controller.Move(move.normalized * speed * Time.deltaTime);
+
+        // Jump
+        if (grounded)
         {
-            if (sceneInfo.sceneName == "HilliaHut")
-                isHutMovement = true;
-            else
-                isHutMovement = false;
+            if (velocity.y < 0)
+                velocity.y = -2f;
 
-            animator.SetBool("HutMovement", isHutMovement);
-
-            movement.x = Input.GetAxisRaw("Horizontal");
-            animator.SetFloat("Horizontal", movement.x);
-
-            if (isHutMovement)
+            if (Input.GetKeyDown(KeyCode.Space))
             {
-                movement.y = 0; // �eby ruch g�ra d� by� nie zmienny i r�wny 0
+                velocity.y = Mathf.Sqrt(jumpForce * -2f * gravity);
             }
-            else
-            {
-                movement.y = Input.GetAxisRaw("Vertical");
-            }
-
-            animator.SetFloat("Vertical", movement.y);
-            animator.SetFloat("Speed", movement.sqrMagnitude);
         }
-        else
-            animator.SetFloat("Speed", 0);*/
-    }
 
-    private void FixedUpdate()
-    {
-        /*if (sceneInfo.isPlayerCanMove)
-        {
-            rb.MovePosition(rb.position + movement * moveSpeed * Time.fixedDeltaTime);
-        }*/
+        // Gravity
+        velocity.y += gravity * Time.deltaTime;
+        controller.Move(velocity * Time.deltaTime);
     }
 }
