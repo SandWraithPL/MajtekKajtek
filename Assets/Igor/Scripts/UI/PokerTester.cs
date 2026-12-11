@@ -82,9 +82,8 @@ public class PokerTester : MonoBehaviour
         {
             var fresh = game.muckCards.GetRange(muckSeen, game.muckCards.Count - muckSeen);
             muckSeen = game.muckCards.Count;
-            Rect muckRect = CardDisplayGUI.MuckRect(lastDeckRect);
-            foreach (var card in fresh) CardDisplayGUI.SetCardHomeRect(card, muckRect);
-            CardDisplayGUI.RegisterCardFlight(fresh, muckRect, lastDeckRect);
+            // Karta leci z miejsca w ręce gdzie leżała (pozycję trzyma lastCardRects) na kupkę muck
+            CardDisplayGUI.RegisterCardFlight(fresh, CardDisplayGUI.MuckRect(lastDeckRect), lastDeckRect);
         }
 
         // Faza 1 - karty lecą do talii
@@ -383,6 +382,9 @@ public class PokerTester : MonoBehaviour
             Rect deckRect = lastDeckRect.width > 1f ? lastDeckRect
                 : new Rect(Screen.width * 0.5f - 23f, Screen.height * 0.24f - 33f, 46f, 65f);
             Rect fallback = lastMuckRect.width > 1f ? lastMuckRect : deckRect;
+            // Karty z muck nie mają własnego miejsca na stole - lecą z pozycji kupki
+            Rect muckRect = CardDisplayGUI.MuckRect(deckRect);
+            foreach (var card in game.muckCards) CardDisplayGUI.SetCardHomeRect(card, muckRect);
             // Każda karta leci z miejsca na stole gdzie leżała - pozycje zapamiętuje CardDisplayGUI
             CardDisplayGUI.RegisterCardFlight(allCards, deckRect, fallback);
             returnTimer = CardDisplayGUI.CardReturnDuration;

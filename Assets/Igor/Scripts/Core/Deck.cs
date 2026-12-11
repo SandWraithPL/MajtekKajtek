@@ -96,9 +96,9 @@ public static class CasinoLuckBoost
 {
     private static readonly Dictionary<LuckBonusType, float> multipliers = new Dictionary<LuckBonusType, float>
     {
-        { LuckBonusType.Test, 2f },
-        { LuckBonusType.Beer, 1.5f },
-        { LuckBonusType.Vodka, 2f }
+        { LuckBonusType.Test, 50f },
+        { LuckBonusType.Beer, 50f },
+        { LuckBonusType.Vodka, 50f }
     };
 
     public static bool IsEnabled { get; private set; }
