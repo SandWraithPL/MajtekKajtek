@@ -19,8 +19,13 @@ public class GameSelector : MonoBehaviour
 
     [Header("Temporary Test UI")]
     public bool showTemporaryLuckToggle = true;
+    public bool showTemporaryNewGameButton = true;
 
-    void Awake() => DisableAll();
+    void Awake()
+    {
+        CasinoSave.EnsureLoaded();
+        DisableAll();
+    }
 
     public void ReturnToSelection()
     {
@@ -39,53 +44,73 @@ public class GameSelector : MonoBehaviour
     {
         if (!showSelection) return;
 
-        float marginX = Mathf.Min(16f, Screen.width * 0.05f);
-        float marginY = Mathf.Min(16f, Screen.height * 0.05f);
-        float areaW = Mathf.Min(400f, Mathf.Max(220f, Screen.width - marginX * 2f));
-        float areaH = Mathf.Min(360f, Mathf.Max(220f, Screen.height - marginY * 2f));
-        float left = (Screen.width - areaW) * 0.5f;
-        float top = (Screen.height - areaH) * 0.5f;
+        Rect safe = CasinoVisualsGUI.SafeScreenRect;
+        float s = CasinoVisualsGUI.UiScale;
+        float margin = Mathf.Round(12f * s);
+        float topH = Mathf.Round(34f * s);
 
-        var title = new GUIStyle(GUI.skin.label)
+        if (showTemporaryNewGameButton)
         {
-            fontSize = (int)Mathf.Clamp(areaW * 0.068f, 16f, 26f),
-            fontStyle = FontStyle.Bold,
-            alignment = TextAnchor.MiddleCenter
-        };
-        title.normal.textColor = CasinoPalette.Parchment;
+            Rect resetRect = new Rect(safe.x + margin, safe.y + margin, Mathf.Round(160f * s), topH);
+            if (CasinoVisualsGUI.DrawActionButton(resetRect, "menu_new_game", $"Nowa gra ({CasinoSave.DefaultStartMoney}$)", null, true, CasinoPalette.Crimson))
+                CasinoSave.NewGame();
+        }
 
         if (showTemporaryLuckToggle)
         {
-            GUILayout.BeginArea(new Rect(12f, 14f, Mathf.Max(1f, Screen.width - 24f), 34f));
-            CasinoLuckBoostGUI.DrawToggle(null);
-            GUILayout.EndArea();
+            float luckW = Mathf.Round(154f * s);
+            CasinoLuckBoostGUI.DrawToggleAt(new Rect(safe.xMax - margin - luckW, safe.y + margin, luckW, topH));
         }
+
+        float areaW = Mathf.Min(Mathf.Round(420f * s), Mathf.Max(220f, safe.width - margin * 2f));
+        float areaH = Mathf.Min(Mathf.Round(390f * s), Mathf.Max(240f, safe.height - topH - margin * 3f));
+        float left = safe.x + (safe.width - areaW) * 0.5f;
+        float top = safe.y + topH + margin + (safe.height - topH - margin * 2f - areaH) * 0.5f;
 
         Rect panelRect = new Rect(left, top, areaW, areaH);
         if (Event.current.type == EventType.Repaint)
             CardDisplayGUI.DrawTableBackground(panelRect);
 
-        float pad = 26f;
-        float btnH = Mathf.Clamp((areaH - 130f) / 3f, 42f, 62f);
-        GUILayout.BeginArea(new Rect(left + pad, top + 22f, areaW - pad * 2f, areaH - 44f));
-        GUILayout.Label("Wybierz grę", title, GUILayout.ExpandWidth(true), GUILayout.Height(36f));
-        GUILayout.Space(18f);
+        var title = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = Mathf.Clamp(Mathf.RoundToInt(24f * s), 16, 32),
+            fontStyle = FontStyle.Bold,
+            alignment = TextAnchor.MiddleCenter
+        };
+        title.normal.textColor = CasinoPalette.Parchment;
 
-        if (CasinoVisualsGUI.DrawActionSlot("menu_bj", "Blackjack", null, true, CasinoPalette.Brass, 0f, btnH))
+        var walletLabel = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = Mathf.Clamp(Mathf.RoundToInt(15f * s), 12, 20),
+            fontStyle = FontStyle.Bold,
+            alignment = TextAnchor.MiddleCenter
+        };
+        walletLabel.normal.textColor = new Color(0.84f, 0.92f, 0.78f);
+
+        float pad = Mathf.Round(26f * s);
+        float innerW = areaW - pad * 2f;
+        float y = top + Mathf.Round(20f * s);
+
+        GUI.Label(new Rect(left + pad, y, innerW, Mathf.Round(34f * s)), "Wybierz grę", title);
+        y += Mathf.Round(34f * s);
+        GUI.Label(new Rect(left + pad, y, innerW, Mathf.Round(24f * s)), $"Portfel Kajtka: {CasinoSave.Money}$", walletLabel);
+        y += Mathf.Round(36f * s);
+
+        float gap = Mathf.Round(12f * s);
+        float btnH = Mathf.Clamp((top + areaH - Mathf.Round(24f * s) - y - gap * 2f) / 3f, 38f, 64f);
+
+        if (CasinoVisualsGUI.DrawActionButton(new Rect(left + pad, y, innerW, btnH), "menu_bj", "Blackjack", null, true, CasinoPalette.Brass))
             LaunchGame(blackjackSceneName, blackjack, () => blackjack.OpenGame());
-        GUILayout.Space(12f);
+        y += btnH + gap;
 
-        if (CasinoVisualsGUI.DrawActionSlot("menu_poker", "Poker", null, true, CasinoPalette.SageGreen, 0f, btnH))
+        if (CasinoVisualsGUI.DrawActionButton(new Rect(left + pad, y, innerW, btnH), "menu_poker", "Poker", null, true, CasinoPalette.SageGreen))
             LaunchGame(pokerSceneName, poker, () => poker.OpenGame());
-        GUILayout.Space(12f);
+        y += btnH + gap;
 
-        if (CasinoVisualsGUI.DrawActionSlot("menu_dice", "Tysiąc", null, true, CasinoPalette.Brass, 0f, btnH))
+        if (CasinoVisualsGUI.DrawActionButton(new Rect(left + pad, y, innerW, btnH), "menu_dice", "Tysiąc", null, true, CasinoPalette.Brass))
             LaunchGame(diceSceneName, diceGame, () => diceGame.OpenGame());
-
-        GUILayout.EndArea();
     }
 
-    // Jeśli osobna scena jest dodana w Build Settings to ją odpala, a jak nie to włącza grę tutaj na scenie
     private void LaunchGame(string sceneName, MonoBehaviour tester, System.Action openAction)
     {
         if (loadSeparateScenes && !string.IsNullOrEmpty(sceneName) && Application.CanStreamedLevelBeLoaded(sceneName))

@@ -2,7 +2,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 
-// Obsługa stołu Tysiąca: rysowanie graczy z paskami postępu, rzucanie kośćmi i sloty akcji
+// Obsługa stołu Tysiąca: rysowanie graczy z paskami postępu, rzucanie kośćmi, wspólny portfel Kajtka i sloty akcji
 public class DiceGameTester : MonoBehaviour
 {
     [Header("Dice Assets")]
@@ -19,18 +19,24 @@ public class DiceGameTester : MonoBehaviour
     public bool showTemporaryLuckToggle = true;
     public bool showExitButton = true;
 
-    private readonly DiceGamePlayer human = new DiceGamePlayer("Kajtek", 1000, true);
+    private readonly DiceGamePlayer human = new DiceGamePlayer("Kajtek", CasinoSave.DefaultStartMoney, true);
     private readonly DiceGamePlayer careful = new DiceGamePlayer("Ostrożny", 1000);
     private readonly DiceGamePlayer risky = new DiceGamePlayer("Ryzykant", 1000, bankTarget: 650);
     private DiceGame game;
     private float humanActionTimer, rollAnimationTimer, rollFrameTimer;
     private int animatedDiceCount, placeholderPlayer = int.MinValue, placeholderTurnPts = int.MinValue;
+    private int lastSyncedMoney = int.MinValue;
     private DiceGamePhase placeholderPhase = (DiceGamePhase)(-1);
     private readonly int[] animatedFaces = new int[5], placeholderFaces = new int[5];
     private Texture2D pipTexture;
-    private GUIStyle headerStyle;
 
-    public void OpenGame() { StartGame(); enabled = true; }
+    public void OpenGame()
+    {
+        StartGame();
+        SyncHumanFromSave();
+        enabled = true;
+    }
+
     public void CloseGame() => enabled = false;
 
     private bool CanExit =>
@@ -45,15 +51,52 @@ public class DiceGameTester : MonoBehaviour
             SceneManager.LoadScene(returnSceneName);
     }
 
-    void Awake() { StartGame(); RandomizePlaceholderFaces(); }
-    public void StartGame() { game ??= new DiceGame(new[] { human, careful, risky }); }
+    void Awake()
+    {
+        StartGame();
+        SyncHumanFromSave();
+        RandomizePlaceholderFaces();
+    }
+
+    void OnEnable()
+    {
+        if (game != null && game.CanStartMatch)
+            SyncHumanFromSave();
+    }
+
+    public void StartGame()
+    {
+        CasinoSave.EnsureLoaded();
+        if (game == null)
+        {
+            human.chips = CasinoSave.Money;
+            lastSyncedMoney = human.chips;
+            game = new DiceGame(new[] { human, careful, risky });
+        }
+    }
+
+    private void SyncHumanFromSave()
+    {
+        CasinoSave.EnsureLoaded();
+        if (game != null && game.CanStartMatch)
+        {
+            human.chips = CasinoSave.Money;
+            lastSyncedMoney = human.chips;
+        }
+    }
+
+    private void SaveHumanChipsIfChanged()
+    {
+        if (human.chips == lastSyncedMoney) return;
+        lastSyncedMoney = human.chips;
+        CasinoSave.SetMoney(human.chips);
+    }
 
     void Update()
     {
         humanActionTimer = Mathf.Max(0f, humanActionTimer - Time.deltaTime);
         if (selector != null && selector.showSelection) return;
 
-        // Gdy nie trwa animacja rzutu ani przerwa po ruchu gracza, puszczamy dalej logikę gry
         if (rollAnimationTimer <= 0f && humanActionTimer <= 0f)
         {
             bool wasRolled = game.rolled;
@@ -66,6 +109,7 @@ public class DiceGameTester : MonoBehaviour
                 humanActionTimer = Mathf.Max(humanActionTimer, CasinoGameTiming.ActionPause);
         }
 
+        SaveHumanChipsIfChanged();
         UpdatePlaceholderFaces();
         UpdateRollAnimation(Time.deltaTime);
         ReadKeys();
@@ -75,60 +119,25 @@ public class DiceGameTester : MonoBehaviour
     {
         if (selector != null && selector.showSelection) return;
 
-        // Wspólny skaler UI - ten sam dla wszystkich gier kasynowych
-        float s = CasinoVisualsGUI.UiScale;
+        CasinoVisualsGUI.GetScreenRegions(out Rect topBar, out Rect tableRect, out Rect bottomBar, out float s);
+        string centerText = game.pot > 0 ? $"Pula: {game.pot}$" : $"Portfel: {human.chips}$   Wpisowe: {DiceGame.Ante}$";
+        CasinoVisualsGUI.DrawTopBar(topBar, "dice_exit", CanExit, game.CanStartMatch, ExitGame, centerText, showTemporaryLuckToggle);
 
-        if (headerStyle == null)
-        {
-            headerStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            headerStyle.normal.textColor = CasinoPalette.Parchment;
-        }
-        headerStyle.fontSize = Mathf.RoundToInt(18f * s);
-
-        float margin = Mathf.Round(12f * s);
-        float topH = Mathf.Round(32f * s);
-        float botH = Mathf.Round(42f * s);
-        float panelW = Mathf.Max(1f, Screen.width - margin * 2f);
-        float panelH = Mathf.Max(1f, Screen.height - margin * 2f);
-        float tableH = Mathf.Max(200f, panelH - topH - botH - Mathf.Round(16f * s));
-
-        GUILayout.BeginArea(new Rect(margin, margin, panelW, panelH));
-
-        DrawTopBar(s);
-        GUILayout.Space(Mathf.Round(6f * s));
-        DrawDiceTable(panelW, tableH);
-        GUILayout.Space(Mathf.Round(8f * s));
-        DrawBottomActionBar(s);
-
-        GUILayout.EndArea();
+        DrawDiceTable(tableRect, s);
+        DrawBottomActionBar(bottomBar, s);
     }
 
-    private void DrawTopBar(float s)
+    private void DrawDiceTable(Rect table, float s)
     {
-        GUILayout.BeginHorizontal(GUILayout.Height(Mathf.Round(32f * s)));
-        if (CanExit && CasinoVisualsGUI.DrawActionSlot("dice_exit", "←", null, game.CanStartMatch, CasinoPalette.Brass, Mathf.Round(44f * s), Mathf.Round(30f * s)))
-            ExitGame();
-
-        GUILayout.FlexibleSpace();
-        GUILayout.Label(game.pot > 0 ? $"Pula: {game.pot}$" : $"Wpisowe: {DiceGame.Ante}$", headerStyle, GUILayout.Height(Mathf.Round(30f * s)));
-        GUILayout.FlexibleSpace();
-
-        if (showTemporaryLuckToggle) CasinoLuckBoostGUI.DrawToggleInline();
-        GUILayout.EndHorizontal();
-    }
-
-    private void DrawDiceTable(float panelW, float tableH)
-    {
-        Rect table = GUILayoutUtility.GetRect(panelW, tableH, GUILayout.ExpandWidth(true), GUILayout.Height(tableH));
         CardDisplayGUI.DrawTableBackground(table);
 
-        DrawDiceSeat(new Rect(table.x + table.width * 0.025f, table.y + table.height * 0.04f, table.width * 0.45f, table.height * 0.25f), careful);
-        DrawDiceSeat(new Rect(table.x + table.width * 0.525f, table.y + table.height * 0.04f, table.width * 0.45f, table.height * 0.25f), risky);
-        DrawTurnBarAndDice(new Rect(table.x + table.width * 0.06f, table.y + table.height * 0.32f, table.width * 0.88f, table.height * 0.36f));
-        DrawDiceSeat(new Rect(table.x + table.width * 0.20f, table.y + table.height * 0.71f, table.width * 0.60f, table.height * 0.25f), human);
+        DrawDiceSeat(new Rect(table.x + table.width * 0.025f, table.y + table.height * 0.04f, table.width * 0.45f, table.height * 0.25f), careful, s);
+        DrawDiceSeat(new Rect(table.x + table.width * 0.525f, table.y + table.height * 0.04f, table.width * 0.45f, table.height * 0.25f), risky, s);
+        DrawTurnBarAndDice(new Rect(table.x + table.width * 0.06f, table.y + table.height * 0.32f, table.width * 0.88f, table.height * 0.36f), s);
+        DrawDiceSeat(new Rect(table.x + table.width * 0.20f, table.y + table.height * 0.71f, table.width * 0.60f, table.height * 0.25f), human, s);
     }
 
-    private void DrawDiceSeat(Rect seatRect, DiceGamePlayer player)
+    private void DrawDiceSeat(Rect seatRect, DiceGamePlayer player, float s)
     {
         bool playing = game.phase == DiceGamePhase.Playing;
         bool isTurn = playing && game.CurrentPlayer == player;
@@ -138,28 +147,32 @@ public class DiceGameTester : MonoBehaviour
 
         CasinoVisualsGUI.DrawSeatFrame(seatRect, player, isTurn, player.isHuman, isDim, isWin, isOut);
 
-        float pad = 10f;
-        CasinoVisualsGUI.DrawSeatHeader(new Rect(seatRect.x + pad, seatRect.y + 4f, seatRect.width - pad * 2f, 22f),
+        float pad = 10f * s;
+        float headerH = Mathf.Round(22f * s);
+        CasinoVisualsGUI.DrawSeatHeader(new Rect(seatRect.x + pad, seatRect.y + 4f * s, seatRect.width - pad * 2f, headerH),
             player.name, isOut ? new Color(0.65f, 0.65f, 0.65f) : isWin ? new Color(1f, 0.92f, 0.45f) : CasinoPalette.Parchment,
             $"{player.chips}$", new Color(0.75f, 0.95f, 0.78f));
 
-        float barY = seatRect.y + 30f, barH = Mathf.Min(16f, seatRect.height * 0.22f);
+        float barY = seatRect.y + headerH + 8f * s;
+        float pillH = Mathf.Round(20f * s);
+        float barH = Mathf.Clamp(seatRect.height - (headerH + pillH + 18f * s), 8f, 18f * s);
         Color fill = isWin ? new Color(0.95f, 0.82f, 0.25f) : player.isHuman ? new Color(0.32f, 0.84f, 0.42f) : new Color(0.38f, 0.72f, 0.88f);
         CasinoVisualsGUI.DrawProgressBar(new Rect(seatRect.x + pad, barY, seatRect.width - pad * 2f, barH),
             player.inMatch ? (float)player.score / DiceGame.WinningScore : 0f, null, fill, new Color(0.04f, 0.10f, 0.07f, 0.85f));
 
         string scoreText = isOut ? "-" : isWin ? $"{player.score} / {DiceGame.WinningScore}  ★" : $"{player.score} / {DiceGame.WinningScore}";
-        CasinoVisualsGUI.DrawPill(new Rect(seatRect.x + pad, Mathf.Min(seatRect.yMax - 24f, barY + barH + 4f), seatRect.width - pad * 2f, 20f),
+        CasinoVisualsGUI.DrawPill(new Rect(seatRect.x + pad, Mathf.Min(seatRect.yMax - pillH - 4f * s, barY + barH + 4f * s), seatRect.width - pad * 2f, pillH),
             scoreText, isWin ? new Color(0.20f, 0.54f, 0.24f, 0.92f) : new Color(0.08f, 0.16f, 0.12f, 0.82f),
             isWin ? new Color(1f, 0.95f, 0.65f) : Color.white, 11);
     }
 
-    private void DrawTurnBarAndDice(Rect centerArea)
+    private void DrawTurnBarAndDice(Rect centerArea, float s)
     {
         int preview = game.rolled && game.CurrentPlayer == human && !game.bustPending ? game.SelectedScore() : 0;
         int shown = game.turnPoints + preview;
-        float barW = Mathf.Min(260f, centerArea.width * 0.68f);
-        Rect barRect = new Rect(centerArea.center.x - barW * 0.5f, centerArea.y + 4f, barW, 20f);
+        float barW = Mathf.Min(280f * s, centerArea.width * 0.68f);
+        float barH = Mathf.Round(22f * s);
+        Rect barRect = new Rect(centerArea.center.x - barW * 0.5f, centerArea.y + 4f * s, barW, barH);
         float maxBar = Mathf.Max(600f, shown);
 
         if (game.phase == DiceGamePhase.Playing)
@@ -172,7 +185,7 @@ public class DiceGameTester : MonoBehaviour
             CasinoVisualsGUI.DrawPill(barRect, lbl, new Color(0f, 0f, 0f, 0.28f), Color.white, 11);
         }
 
-        DrawDiceInArea(new Rect(centerArea.x, centerArea.y + 30f, centerArea.width, centerArea.height - 34f));
+        DrawDiceInArea(new Rect(centerArea.x, centerArea.y + barH + 10f * s, centerArea.width, Mathf.Max(40f, centerArea.height - barH - 14f * s)), s);
     }
 
     private void UpdatePlaceholderFaces()
@@ -187,7 +200,7 @@ public class DiceGameTester : MonoBehaviour
 
     private void RandomizePlaceholderFaces() { for (int i = 0; i < placeholderFaces.Length; i++) placeholderFaces[i] = Random.Range(1, 7); }
 
-    private void DrawDiceInArea(Rect diceArea)
+    private void DrawDiceInArea(Rect diceArea, float s)
     {
         bool rolling = rollAnimationTimer > 0f;
         int[] faces = rolling ? animatedFaces : (!game.rolled && game.dice.Count == 0) ? placeholderFaces : game.dice.ToArray();
@@ -196,11 +209,11 @@ public class DiceGameTester : MonoBehaviour
 
         bool dimmed = !rolling && !game.rolled;
         bool selectable = !rolling && game.rolled && game.CurrentPlayer == human && !game.bustPending && humanActionTimer <= 0f;
-        float dieSize = Mathf.Clamp(Mathf.Min(68f, Mathf.Min((diceArea.width - 8f * (count - 1)) / count, diceArea.height - 12f)), 32f, 68f);
-        float rowW = count * dieSize + (count - 1) * 8f;
+        float gap = 8f * s;
+        float dieSize = Mathf.Clamp(Mathf.Min(76f * s, Mathf.Min((diceArea.width - gap * (count - 1)) / count, diceArea.height - 10f * s)), 32f, 82f);
+        float rowW = count * dieSize + (count - 1) * gap;
         float startX = diceArea.center.x - rowW * 0.5f, dieY = diceArea.center.y - dieSize * 0.5f;
 
-        // Przed rzutem wystarczy kliknąć w przyciemnione kości na stole, żeby rzucić
         bool clickToRoll = !game.rolled && !rolling && game.phase == DiceGamePhase.Playing
             && game.CurrentPlayer == human && !game.bustPending && humanActionTimer <= 0f;
         Rect rowRect = new Rect(startX, dieY, rowW, dieSize);
@@ -209,7 +222,7 @@ public class DiceGameTester : MonoBehaviour
 
         for (int i = 0; i < count; i++)
         {
-            Rect dieRect = new Rect(startX + i * (dieSize + 8f), dieY, dieSize, dieSize);
+            Rect dieRect = new Rect(startX + i * (dieSize + gap), dieY, dieSize, dieSize);
             bool selected = game.selectedDice.Contains(i);
             bool hovered = (selectable && dieRect.Contains(Event.current.mousePosition)) || rowHovered;
             dieRect.y -= selected ? 6f : hovered ? 2f : 0f;
@@ -254,37 +267,38 @@ public class DiceGameTester : MonoBehaviour
         CardDisplayGUI.DrawBorder(faceRect, border, selected || busted ? 2.5f : 1.5f);
     }
 
-    private void DrawBottomActionBar(float s)
+    private void DrawBottomActionBar(Rect bar, float s)
     {
         bool canAct = humanActionTimer <= 0f && rollAnimationTimer <= 0f && !game.bustPending;
         bool humanTurn = game.phase == DiceGamePhase.Playing && game.CurrentPlayer == human;
         int selScore = game.rolled && humanTurn ? game.SelectedScore() : 0;
 
-        float slotH = Mathf.Round(40f * s);
-        GUILayout.BeginHorizontal(GUILayout.Height(Mathf.Round(42f * s)));
+        float gap = Mathf.Round(6f * s);
+        float slotW = (bar.width - gap * 2f) / 3f;
+        Rect s0 = new Rect(bar.x, bar.y, slotW, bar.height);
+        Rect s1 = new Rect(bar.x + (slotW + gap), bar.y, slotW, bar.height);
+        Rect s2 = new Rect(bar.x + (slotW + gap) * 2f, bar.y, slotW, bar.height);
 
         if (game.CanStartMatch)
         {
             string label = game.phase == DiceGamePhase.Finished ? $"Nowa partia ({DiceGame.Ante}$)" : $"Graj ({DiceGame.Ante}$)";
-            if (CasinoVisualsGUI.DrawActionSlot("dice_primary", label, "Spacja", humanActionTimer <= 0f && human.chips >= DiceGame.Ante, CasinoPalette.SageGreen, 0f, slotH))
+            if (CasinoVisualsGUI.DrawActionButton(s0, "dice_primary", label, "Spacja", humanActionTimer <= 0f && human.chips >= DiceGame.Ante, CasinoPalette.SageGreen))
                 StartHumanMatch();
         }
-        else if (CasinoVisualsGUI.DrawActionSlot("dice_primary", "Rzut", "R", canAct && humanTurn && !game.rolled, CasinoPalette.SageGreen, 0f, slotH))
+        else if (CasinoVisualsGUI.DrawActionButton(s0, "dice_primary", "Rzut", "R", canAct && humanTurn && !game.rolled, CasinoPalette.SageGreen))
             RollHumanDice();
 
-        if (CasinoVisualsGUI.DrawActionSlot("dice_keep", selScore > 0 ? $"✓ Zachowaj (+{selScore})" : "✓ Zachowaj", "E",
-            canAct && humanTurn && game.rolled && selScore > 0, CasinoPalette.Brass, 0f, slotH))
+        if (CasinoVisualsGUI.DrawActionButton(s1, "dice_keep", selScore > 0 ? $"✓ Zachowaj (+{selScore})" : "✓ Zachowaj", "E",
+            canAct && humanTurn && game.rolled && selScore > 0, CasinoPalette.Brass))
             KeepHumanDice();
 
         bool canBank = canAct && humanTurn && game.CanBankWithSelection(human);
         int bankAmt = game.rolled ? game.turnPoints + selScore : game.turnPoints;
-        if (CasinoVisualsGUI.DrawActionSlot("dice_bank", canBank ? $"Zapisz (+{bankAmt})" : "Zapisz", "B", canBank, CasinoPalette.Brass, 0f, slotH))
+        if (CasinoVisualsGUI.DrawActionButton(s2, "dice_bank", canBank ? $"Zapisz (+{bankAmt})" : "Zapisz", "B", canBank, CasinoPalette.Brass))
         {
             if (game.rolled) KeepAndBankHumanTurn();
             else BankHumanTurn();
         }
-
-        GUILayout.EndHorizontal();
     }
 
     private void DrawPips(Rect rect, int face)
@@ -332,9 +346,19 @@ public class DiceGameTester : MonoBehaviour
 
     private void RollHumanDice() { if (humanActionTimer <= 0f && game.RollDice(human)) { BeginRollAnimation(); humanActionTimer = CasinoGameTiming.ActionPause; } }
     private void KeepHumanDice() { if (humanActionTimer <= 0f && game.KeepSelectedDice()) humanActionTimer = CasinoGameTiming.ActionPause; }
-    private void BankHumanTurn() { if (humanActionTimer <= 0f && game.BankTurn(human)) humanActionTimer = CasinoGameTiming.ActionPause; }
-    private void KeepAndBankHumanTurn() { if (humanActionTimer <= 0f && game.KeepAndBankTurn(human)) humanActionTimer = CasinoGameTiming.ActionPause; }
-    private void StartHumanMatch() { if (humanActionTimer <= 0f && game.StartMatch()) humanActionTimer = CasinoGameTiming.ActionPause; }
+    private void BankHumanTurn() { if (humanActionTimer <= 0f && game.BankTurn(human)) { SaveHumanChipsIfChanged(); humanActionTimer = CasinoGameTiming.ActionPause; } }
+    private void KeepAndBankHumanTurn() { if (humanActionTimer <= 0f && game.KeepAndBankTurn(human)) { SaveHumanChipsIfChanged(); humanActionTimer = CasinoGameTiming.ActionPause; } }
+
+    private void StartHumanMatch()
+    {
+        if (humanActionTimer > 0f) return;
+        SyncHumanFromSave();
+        if (game.StartMatch())
+        {
+            SaveHumanChipsIfChanged();
+            humanActionTimer = CasinoGameTiming.ActionPause;
+        }
+    }
 
     private void BeginRollAnimation()
     {
