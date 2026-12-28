@@ -1,0 +1,180 @@
+{
+  "materials": [
+    {
+      "name": "Material",
+      "baseMap": "",
+      "normalMap": "",
+      "metallicMap": "",
+      "color": [
+        0.8000074625015259,
+        0.7010387778282166,
+        0.5909385085105896,
+        1.0
+      ],
+      "metallic": 0.0,
+      "smoothness": 0.699999988079071,
+      "normalStrength": 1.0,
+      "transparent": false
+    },
+    {
+      "name": "black_leather",
+      "baseMap": "black_leather_color.png",
+      "normalMap": "black_leather_normal.png",
+      "metallicMap": "black_leather_metallic.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic": 0.8772727251052856,
+      "smoothness": 0.0,
+      "normalStrength": 1.0,
+      "transparent": false
+    },
+    {
+      "name": "bronze",
+      "baseMap": "bronze_color.png",
+      "normalMap": "bronze_normal.png",
+      "metallicMap": "bronze_metallic.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic": 0.8772727251052856,
+      "smoothness": 0.0,
+      "normalStrength": 1.0,
+      "transparent": false
+    },
+    {
+      "name": "bronze.001",
+      "baseMap": "bronze_001_color.png",
+      "normalMap": "bronze_001_normal.png",
+      "metallicMap": "",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic": 0.8772727251052856,
+      "smoothness": 0.0,
+      "normalStrength": 1.0,
+      "transparent": false
+    },
+    {
+      "name": "chair_wood",
+      "baseMap": "chair_wood_color.png",
+      "normalMap": "chair_wood_normal.png",
+      "metallicMap": "",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic": 0.8772727251052856,
+      "smoothness": 0.0,
+      "normalStrength": 1.0,
+      "transparent": false
+    },
+    {
+      "name": "glass",
+      "baseMap": "",
+      "normalMap": "",
+      "metallicMap": "",
+      "color": [
+        0.5651748776435852,
+        0.7901731729507446,
+        0.8000156879425049,
+        0.25
+      ],
+      "metallic": 0.0,
+      "smoothness": 0.8499999940395355,
+      "normalStrength": 1.0,
+      "transparent": true
+    },
+    {
+      "name": "green_surface",
+      "baseMap": "green_surface_color.png",
+      "normalMap": "green_surface_normal.png",
+      "metallicMap": "green_surface_metallic.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic": 0.8772727251052856,
+      "smoothness": 0.0,
+      "normalStrength": 1.0,
+      "transparent": false
+    },
+    {
+      "name": "planks_floor",
+      "baseMap": "planks_floor_color.png",
+      "normalMap": "planks_floor_normal.png",
+      "metallicMap": "planks_floor_metallic.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic": 0.0,
+      "smoothness": 0.0,
+      "normalStrength": 1.0,
+      "transparent": false
+    },
+    {
+      "name": "planks_small",
+      "baseMap": "planks_small_color.png",
+      "normalMap": "planks_small_normal.png",
+      "metallicMap": "planks_small_metallic.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic": 0.0,
+      "smoothness": 0.0,
+      "normalStrength": 1.0,
+      "transparent": false
+    },
+    {
+      "name": "planks_wall",
+      "baseMap": "planks_wall_color.png",
+      "normalMap": "planks_wall_normal.png",
+      "metallicMap": "planks_wall_metallic.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic": 0.0,
+      "smoothness": 0.0,
+      "normalStrength": 1.0,
+      "transparent": false
+    },
+    {
+      "name": "table_wood",
+      "baseMap": "table_wood_color.png",
+      "normalMap": "table_wood_normal.png",
+      "metallicMap": "",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "metallic": 0.8772727251052856,
+      "smoothness": 0.0,
+      "normalStrength": 1.0,
+      "transparent": false
+    }
+  ]
+}

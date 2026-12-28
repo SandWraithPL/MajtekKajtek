@@ -1,0 +1,1 @@
+możecie wszystko stąd poprzekładać do odpowiednich folderów, nie chciałem namieszać
